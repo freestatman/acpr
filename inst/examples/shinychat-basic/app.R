@@ -14,6 +14,12 @@ agent_choices <- c(
   "Gemini CLI (gemini)" = "gemini"
 )
 
+permission_choices <- c(
+  "Plain chat — deny-all (default, isolated temp dir)" = "deny-all",
+  "Read workspace — approve-reads (fs on, terminal off)" = "approve-reads",
+  "Unsandboxed / Full agent — approve-all (fs + terminal on)" = "approve-all"
+)
+
 pick_default_agent <- function() {
   reg <- acp_agents()
   preferred <- c("codex", "antigravity", "claude", "copilot", "opencode", "pi", "qwen", "gemini")
@@ -30,7 +36,7 @@ ui <- page_fillable(
   title = "acpr + ellmer + shinychat",
   layout_sidebar(
     sidebar = sidebar(
-      width = 320,
+      width = 340,
       selectInput(
         "agent",
         "ACP Provider",
@@ -47,17 +53,35 @@ ui <- page_fillable(
         selected = "local"
       ),
       uiOutput("auth_status_ui"),
+      hr(),
+      selectInput(
+        "permissions",
+        "Tool Permissions & Sandbox Policy",
+        choices = permission_choices,
+        selected = "deny-all"
+      ),
+      uiOutput("permission_help_ui"),
+      conditionalPanel(
+        condition = "input.permissions != 'deny-all'",
+        textInput(
+          "cwd",
+          "Working Directory (cwd)",
+          value = getwd(),
+          placeholder = "/path/to/your/project"
+        )
+      ),
+      checkboxInput(
+        "show_activity",
+        "Show agent tool activity in chat",
+        value = FALSE
+      ),
       div(
         class = "d-grid gap-2 mt-2",
-        actionButton("connect_btn", "Connect / Switch Provider", class = "btn-primary btn-sm"),
+        actionButton("connect_btn", "Connect / Apply Settings", class = "btn-primary btn-sm"),
         actionButton("login_btn", "Sign in via Web Portal", class = "btn-outline-secondary btn-sm")
       ),
       hr(),
-      uiOutput("session_info_ui"),
-      helpText(
-        "Runs in plain-chat mode (empty temp folder, deny-all) by default. ",
-        "Each chat stays pinned to one ACP provider and session until you explicitly switch."
-      )
+      uiOutput("session_info_ui")
     ),
     chat_ui("chat", placeholder = "Ask anything...")
   )
@@ -79,23 +103,31 @@ server <- function(input, output, session) {
   }
 
   active_agent <- reactiveVal(NULL)
+  active_permissions <- reactiveVal("deny-all")
+  active_cwd <- reactiveVal(NULL)
   active_client <- reactiveVal(NULL)
   auth_state <- reactiveVal(list(authenticated = NA, detail = "Not checked yet"))
   pending_auth <- reactiveVal(NULL)
   poll_timer <- reactiveTimer(2000)
 
-  make_client <- function(agent, profile) {
+  make_client <- function(agent, profile, permissions = "deny-all", cwd = NULL, show_activity = FALSE) {
+    effective_cwd <- if (identical(permissions, "deny-all")) NULL else cwd
     chat_acp(
       agent = agent,
       profile = profile,
+      cwd = effective_cwd,
+      permissions = permissions,
+      show_activity = isTRUE(show_activity),
       system_prompt = "You are a helpful R and Shiny assistant."
     )
   }
 
   # Initialize chat_server ONCE with the initial provider so listeners never stack
   init_agent <- isolate(input$agent)
-  init_client <- make_client(init_agent, profile = NULL)
+  init_client <- make_client(init_agent, profile = NULL, permissions = "deny-all")
   active_agent(init_agent)
+  active_permissions("deny-all")
+  active_cwd(NULL)
   active_client(init_client)
   chat_srv <- chat_server("chat", init_client, history = FALSE, session = session)
 
@@ -128,9 +160,41 @@ server <- function(input, output, session) {
     }
   })
 
+  output$permission_help_ui <- renderUI({
+    perm <- input$permissions
+    if (identical(perm, "deny-all")) {
+      div(
+        class = "alert alert-light border py-2 px-2 small mb-2",
+        tags$strong("Plain chat (default): "),
+        "Runs in an empty temporary folder (", tags$code("cwd = NULL"), ") with ",
+        tags$code("fs = FALSE"), ", ", tags$code("terminal = FALSE"), ", and ",
+        tags$code("permissions = \"deny-all\""), ". All ACP tool requests are denied."
+      )
+    } else if (identical(perm, "approve-reads")) {
+      div(
+        class = "alert alert-info py-2 px-2 small mb-2",
+        tags$strong("Project reader: "),
+        "Enables filesystem reads (", tags$code("fs = TRUE"), ") inside ", tags$code("cwd"),
+        " and auto-approves read/search tools. Terminal stays off (", tags$code("terminal = FALSE"),
+        ") and file edits/commands are denied."
+      )
+    } else {
+      div(
+        class = "alert alert-warning py-2 px-2 small mb-2",
+        tags$strong("Unsandboxed / Full agent: "),
+        "Enables both ", tags$code("fs = TRUE"), " and ", tags$code("terminal = TRUE"),
+        " with ", tags$code("permissions = \"approve-all\""), " inside ", tags$code("cwd"),
+        ". The agent can read/edit files and run shell commands without prompting. ",
+        "Note: ACP permission modes are protocol policies, not an OS sandbox."
+      )
+    }
+  })
+
   output$session_info_ui <- renderUI({
     ag <- active_agent()
     cl <- active_client()
+    perm <- active_permissions()
+    wd <- active_cwd()
     conv_id <- attr(cl, "acpr_conversation_id") %||% "none"
     short_id <- substr(conv_id, 1, 8)
     scope_label <- if (identical(input$auth_mode, "isolated")) "Isolated user profile" else "Local CLI profile"
@@ -138,6 +202,8 @@ server <- function(input, output, session) {
       class = "small text-muted",
       tags$div(tags$strong("Active provider: "), tags$code(ag)),
       tags$div(tags$strong("ACP session: "), tags$code(short_id)),
+      tags$div(tags$strong("Permissions: "), tags$code(perm)),
+      tags$div(tags$strong("Workspace: "), tags$code(wd %||% "(empty temp dir)")),
       tags$div(tags$strong("Scope: "), scope_label)
     )
   })
@@ -201,16 +267,48 @@ server <- function(input, output, session) {
   }
 
   switch_to_provider <- function(agent, profile) {
+    perm <- input$permissions
+    wd <- if (identical(perm, "deny-all")) NULL else trimws(input$cwd %||% "")
+    if (!is.null(wd) && (!nzchar(wd) || !dir.exists(wd))) {
+      showNotification(
+        paste("Working directory does not exist:", wd),
+        type = "error",
+        duration = 6
+      )
+      return(invisible(FALSE))
+    }
+
     old <- active_client()
-    new_client <- make_client(agent, profile = profile)
+    new_client <- tryCatch(
+      make_client(
+        agent = agent,
+        profile = profile,
+        permissions = perm,
+        cwd = wd,
+        show_activity = isTRUE(input$show_activity)
+      ),
+      error = function(e) {
+        showNotification(conditionMessage(e), type = "error", duration = 8)
+        NULL
+      }
+    )
+    if (is.null(new_client)) return(invisible(FALSE))
+
     chat_srv$set_client(new_client, sync = FALSE)
     chat_clear("chat", session = session)
     if (!is.null(old)) {
       acp_chat_close(old)
     }
     active_agent(agent)
+    active_permissions(perm)
+    active_cwd(wd)
     active_client(new_client)
-    showNotification(paste("Connected to", agent), type = "message", duration = 3)
+    showNotification(
+      paste0("Connected to ", agent, " (", perm, ")"),
+      type = "message",
+      duration = 3
+    )
+    invisible(TRUE)
   }
 
   observeEvent(input$connect_btn, {
