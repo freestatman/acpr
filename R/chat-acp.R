@@ -1,19 +1,20 @@
 #' Create an `ellmer::Chat` backed by an `acpx` agent
 #'
 #' Returns an ordinary `ellmer::Chat` object connected to any ACP-compatible
-#' subscription agent supported by `acpx` (such as Claude Code, Codex, Gemini
-#' CLI, GitHub Copilot, OpenCode, Qwen Code, or Pi). Because it returns a real
-#' `ellmer::Chat`, it works directly with `shinychat`, `querychat`, `btw`,
-#' streaming, and async calls.
+#' subscription agent supported by `acpx` (such as Antigravity via `agy`,
+#' Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, or Pi).
+#' Because it returns a real `ellmer::Chat`, it works directly with
+#' `shinychat`, `querychat`, `btw`, streaming, and async calls.
 #'
 #' By default, `chat_acp()` runs in **plain chat** mode: an empty temporary
 #' working directory, client filesystem and terminal callbacks off, and
 #' `permissions = "deny-all"`. Opt in to project access explicitly with `cwd`
 #' and `permissions`.
 #'
-#' @param agent Agent name (for example `"claude"`, `"codex"`, `"gemini"`,
-#'   `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw command
-#'   (via `I("...")`) or character vector command argv (via `I(c("node", ...))`).
+#' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`,
+#'   `"gemini"`, `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw
+#'   command (via `I("...")`) or character vector command argv (via
+#'   `I(c("node", ...))`). `"agy"` is accepted as an alias for `"antigravity"`.
 #' @param system_prompt Optional system prompt string.
 #' @param model Optional model identifier advertised by the agent.
 #' @param ... Must be empty; reserved for future extensions.
@@ -21,13 +22,20 @@
 #'   temporary directory scoped to this chat.
 #' @param permissions Permission policy passed to `acpx`: `"deny-all"` (default),
 #'   `"approve-reads"`, or `"approve-all"`.
+#' @param profile Optional path to an isolated per-user credential profile
+#'   directory (for example from [acp_profile_dir()]). When `NULL`, uses the
+#'   host user's default CLI login.
 #' @param show_activity If `TRUE`, include short status lines for the agent's
 #'   own tool calls in the assistant stream. Defaults to `FALSE`.
 #' @param timeout Optional per-turn timeout in seconds.
 #' @param echo Passed to [ellmer::chat_openai_compatible()]. Defaults to `NULL`
 #'   (uses `ellmer`'s default `"none"`/`"output"` behaviour).
+#' @param chat An `ellmer::Chat` created by `chat_acp()`.
 #'
-#' @return An `ellmer::Chat` R6 object.
+#' @return
+#' - `chat_acp()` returns an `ellmer::Chat` R6 object.
+#' - `acp_chat_close()` closes the backing bridge conversation and returns
+#'   `TRUE`/`FALSE` invisibly.
 #' @export
 chat_acp <- function(agent = "claude",
                      system_prompt = NULL,
@@ -35,6 +43,7 @@ chat_acp <- function(agent = "claude",
                      ...,
                      cwd = NULL,
                      permissions = c("deny-all", "approve-reads", "approve-all"),
+                     profile = NULL,
                      show_activity = FALSE,
                      timeout = NULL,
                      echo = NULL) {
@@ -52,8 +61,9 @@ chat_acp <- function(agent = "claude",
     if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
       acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
     }
-    agent_name <- agent
-    agent_cmd <- NULL
+    resolved <- acp_resolve_agent_command(agent)
+    agent_name <- resolved$name
+    agent_cmd <- resolved$argv
   }
 
   if (!is.null(system_prompt) && (!is.character(system_prompt) || length(system_prompt) != 1L || is.na(system_prompt))) {
@@ -69,7 +79,10 @@ chat_acp <- function(agent = "claude",
     acpr_abort("{.arg timeout} must be `NULL` or a positive finite number of seconds.", class = "acpr_error_usage")
   }
 
-  acp_warn_if_deployed()
+  agent_env <- acp_profile_env(agent_name, profile)
+  if (is.null(profile)) {
+    acp_warn_if_deployed()
+  }
 
   cwd_is_temp <- is.null(cwd)
   if (cwd_is_temp) {
@@ -98,6 +111,7 @@ chat_acp <- function(agent = "claude",
     body = list(
       agent = agent_name,
       agentCommand = if (is.null(agent_cmd)) NULL else if (length(agent_cmd) == 1L) agent_cmd else as.list(agent_cmd),
+      agentEnv = if (length(agent_env) == 0L) NULL else as.list(agent_env),
       cwd = cwd,
       cwdIsTemp = cwd_is_temp,
       permissions = permissions,
@@ -125,5 +139,22 @@ chat_acp <- function(agent = "claude",
     chat_args$echo <- echo
   }
 
-  do.call(ellmer::chat_openai_compatible, chat_args)
+  chat <- do.call(ellmer::chat_openai_compatible, chat_args)
+  attr(chat, "acpr_conversation_id") <- conv$id
+  attr(chat, "acpr_agent") <- agent_name
+  chat
+}
+
+#' @rdname chat_acp
+#' @export
+acp_chat_close <- function(chat) {
+  conv_id <- attr(chat, "acpr_conversation_id")
+  if (is.null(conv_id) || !nzchar(conv_id) || !acp_bridge_is_alive()) {
+    return(invisible(FALSE))
+  }
+  res <- tryCatch(
+    acp_bridge_request("DELETE", paste0("/v1/conversations/", conv_id)),
+    error = function(e) list(deleted = FALSE)
+  )
+  invisible(isTRUE(res$deleted))
 }

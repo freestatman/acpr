@@ -11,6 +11,7 @@ acp_exec(
   ...,
   cwd = NULL,
   permissions = c("deny-all", "approve-reads", "approve-all"),
+  profile = NULL,
   model = NULL,
   timeout = NULL
 )
@@ -21,6 +22,7 @@ acp_exec_events(
   ...,
   cwd = NULL,
   permissions = c("deny-all", "approve-reads", "approve-all"),
+  profile = NULL,
   model = NULL,
   timeout = NULL
 )
@@ -28,11 +30,12 @@ acp_exec_events(
 \arguments{
 \item{prompt}{Character scalar prompt text.}
 
-\item{agent}{Agent name (for example \code{"claude"}, \code{"codex"}, \code{"gemini"},
-\code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw command
-(via \code{I("...")}) passed to \code{acpx --agent} (note: \code{acpx} does not support
-raw \code{--agent} command strings on Windows; configure custom agents in
-\code{.acpxrc.json} with an \code{argv} array instead).}
+\item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
+\code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
+command (via \code{I("...")}) passed to \code{acpx --agent} (note: \code{acpx} does not
+support raw \code{--agent} command strings on Windows; configure custom agents
+in \code{.acpxrc.json} with an \code{argv} array instead). \code{"agy"} is accepted as an
+alias for \code{"antigravity"}.}
 
 \item{...}{Must be empty; reserved for future extensions.}
 
@@ -41,6 +44,9 @@ temporary directory that is removed after the call finishes.}
 
 \item{permissions}{Permission policy passed to \code{acpx}: \code{"deny-all"} (default),
 \code{"approve-reads"}, or \code{"approve-all"}.}
+
+\item{profile}{Optional path to an isolated per-user credential profile
+directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}).}
 
 \item{model}{Optional model identifier passed via \code{--model}.}
 

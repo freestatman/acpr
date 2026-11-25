@@ -2,6 +2,7 @@
 % Please edit documentation in R/chat-acp.R
 \name{chat_acp}
 \alias{chat_acp}
+\alias{acp_chat_close}
 \title{Create an \code{ellmer::Chat} backed by an \code{acpx} agent}
 \usage{
 chat_acp(
@@ -11,15 +12,19 @@ chat_acp(
   ...,
   cwd = NULL,
   permissions = c("deny-all", "approve-reads", "approve-all"),
+  profile = NULL,
   show_activity = FALSE,
   timeout = NULL,
   echo = NULL
 )
+
+acp_chat_close(chat)
 }
 \arguments{
-\item{agent}{Agent name (for example \code{"claude"}, \code{"codex"}, \code{"gemini"},
-\code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw command
-(via \code{I("...")}) or character vector command argv (via \code{I(c("node", ...))}).}
+\item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
+\code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
+command (via \code{I("...")}) or character vector command argv (via
+\code{I(c("node", ...))}). \code{"agy"} is accepted as an alias for \code{"antigravity"}.}
 
 \item{system_prompt}{Optional system prompt string.}
 
@@ -33,6 +38,10 @@ temporary directory scoped to this chat.}
 \item{permissions}{Permission policy passed to \code{acpx}: \code{"deny-all"} (default),
 \code{"approve-reads"}, or \code{"approve-all"}.}
 
+\item{profile}{Optional path to an isolated per-user credential profile
+directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}). When \code{NULL}, uses the
+host user's default CLI login.}
+
 \item{show_activity}{If \code{TRUE}, include short status lines for the agent's
 own tool calls in the assistant stream. Defaults to \code{FALSE}.}
 
@@ -40,16 +49,22 @@ own tool calls in the assistant stream. Defaults to \code{FALSE}.}
 
 \item{echo}{Passed to \code{\link[ellmer:chat_openai_compatible]{ellmer::chat_openai_compatible()}}. Defaults to \code{NULL}
 (uses \code{ellmer}'s default \code{"none"}/\code{"output"} behaviour).}
+
+\item{chat}{An \code{ellmer::Chat} created by \code{chat_acp()}.}
 }
 \value{
-An \code{ellmer::Chat} R6 object.
+\itemize{
+\item \code{chat_acp()} returns an \code{ellmer::Chat} R6 object.
+\item \code{acp_chat_close()} closes the backing bridge conversation and returns
+\code{TRUE}/\code{FALSE} invisibly.
+}
 }
 \description{
 Returns an ordinary \code{ellmer::Chat} object connected to any ACP-compatible
-subscription agent supported by \code{acpx} (such as Claude Code, Codex, Gemini
-CLI, GitHub Copilot, OpenCode, Qwen Code, or Pi). Because it returns a real
-\code{ellmer::Chat}, it works directly with \code{shinychat}, \code{querychat}, \code{btw},
-streaming, and async calls.
+subscription agent supported by \code{acpx} (such as Antigravity via \code{agy},
+Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, or Pi).
+Because it returns a real \code{ellmer::Chat}, it works directly with
+\code{shinychat}, \code{querychat}, \code{btw}, streaming, and async calls.
 }
 \details{
 By default, \code{chat_acp()} runs in \strong{plain chat} mode: an empty temporary

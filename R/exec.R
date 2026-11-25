@@ -9,16 +9,19 @@
 #' off. Pass an explicit `cwd` and `permissions` to grant project access.
 #'
 #' @param prompt Character scalar prompt text.
-#' @param agent Agent name (for example `"claude"`, `"codex"`, `"gemini"`,
-#'   `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw command
-#'   (via `I("...")`) passed to `acpx --agent` (note: `acpx` does not support
-#'   raw `--agent` command strings on Windows; configure custom agents in
-#'   `.acpxrc.json` with an `argv` array instead).
+#' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`,
+#'   `"gemini"`, `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw
+#'   command (via `I("...")`) passed to `acpx --agent` (note: `acpx` does not
+#'   support raw `--agent` command strings on Windows; configure custom agents
+#'   in `.acpxrc.json` with an `argv` array instead). `"agy"` is accepted as an
+#'   alias for `"antigravity"`.
 #' @param ... Must be empty; reserved for future extensions.
 #' @param cwd Working directory for the agent. `NULL` (default) creates an empty
 #'   temporary directory that is removed after the call finishes.
 #' @param permissions Permission policy passed to `acpx`: `"deny-all"` (default),
 #'   `"approve-reads"`, or `"approve-all"`.
+#' @param profile Optional path to an isolated per-user credential profile
+#'   directory (for example from [acp_profile_dir()]).
 #' @param model Optional model identifier passed via `--model`.
 #' @param timeout Optional timeout in seconds passed via `--timeout`.
 #'
@@ -33,6 +36,7 @@ acp_exec <- function(prompt,
                      ...,
                      cwd = NULL,
                      permissions = c("deny-all", "approve-reads", "approve-all"),
+                     profile = NULL,
                      model = NULL,
                      timeout = NULL) {
   rlang::check_dots_empty()
@@ -41,6 +45,7 @@ acp_exec <- function(prompt,
     agent = agent,
     cwd = cwd,
     permissions = permissions,
+    profile = profile,
     model = model,
     timeout = timeout
   )
@@ -54,6 +59,7 @@ acp_exec_events <- function(prompt,
                             ...,
                             cwd = NULL,
                             permissions = c("deny-all", "approve-reads", "approve-all"),
+                            profile = NULL,
                             model = NULL,
                             timeout = NULL) {
   rlang::check_dots_empty()
@@ -98,12 +104,29 @@ acp_exec_events <- function(prompt,
     args <- c(args, "--timeout", as.character(timeout))
   }
 
+  resolved <- acp_resolve_agent_command(agent)
   if (inherits(agent, "AsIs")) {
     args <- c(args, "--agent", unclass(agent), "exec", "--", prompt)
+  } else if (!is.null(resolved$argv)) {
+    if (cwd_is_temp) {
+      cfg <- list(agents = stats::setNames(list(list(argv = as.list(resolved$argv))), resolved$name))
+      jsonlite::write_json(cfg, file.path(cwd, ".acpxrc.json"), auto_unbox = TRUE)
+      args <- c(args, resolved$name, "exec", "--", prompt)
+    } else {
+      args <- c(args, "--agent", paste(shQuote(resolved$argv), collapse = " "), "exec", "--", prompt)
+    }
   } else {
-    args <- c(args, agent, "exec", "--", prompt)
+    args <- c(args, resolved$name, "exec", "--", prompt)
   }
 
-  res <- acpx_run(args = args, cwd = cwd, timeout = if (is.null(timeout)) NULL else timeout + 15)
+  overlay <- acp_profile_env(resolved$name, profile)
+  run_env <- if (length(overlay) > 0L) acp_merged_env(overlay) else NULL
+
+  res <- acpx_run(
+    args = args,
+    cwd = cwd,
+    timeout = if (is.null(timeout)) NULL else timeout + 15,
+    env = run_env
+  )
   parse_acp_ndjson(res$stdout)
 }

@@ -11,25 +11,61 @@
 acp_agents <- function() {
   registry <- data.frame(
     name = c(
-      "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
+      "antigravity", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
       "cursor", "openclaw", "kiro", "kilocode", "mux"
     ),
     tier = c(
-      1L, 1L, 1L, 1L, 1L, 1L, 1L,
+      1L, 1L, 1L, 1L, 1L, 1L, 1L, 1L,
       2L, 2L, 2L, 2L, 2L
     ),
     command = c(
-      "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
-      "cursor-agent", "openclaw", "kiro-cli", "kilocode", "mux"
+      "agy", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
+      "cursor-agent", "openclaw", "kiro-cli-chat", "kilo", "mux"
     ),
     stringsAsFactors = FALSE
   )
 
   registry$installed <- vapply(
-    registry$command,
-    function(cmd) nzchar(acp_which(cmd)),
+    seq_len(nrow(registry)),
+    function(i) {
+      nm <- registry$name[[i]]
+      cmd <- registry$command[[i]]
+      if (identical(nm, "antigravity")) {
+        nzchar(acp_which("agy")) || nzchar(acp_which("agy_acp_server.par"))
+      } else {
+        nzchar(acp_which(cmd))
+      }
+    },
     logical(1)
   )
 
   registry
+}
+
+acp_normalize_agent <- function(agent) {
+  if (inherits(agent, "AsIs")) {
+    return(agent)
+  }
+  if (identical(agent, "agy")) {
+    return("antigravity")
+  }
+  agent
+}
+
+acp_resolve_agent_command <- function(agent) {
+  if (inherits(agent, "AsIs")) {
+    cmd <- unclass(agent)
+    return(list(name = "custom", argv = as.character(cmd)))
+  }
+
+  norm <- acp_normalize_agent(agent)
+  if (identical(norm, "antigravity")) {
+    agy_bin <- acp_which("agy")
+    if (nzchar(agy_bin)) {
+      return(list(name = "antigravity", argv = c(agy_bin, "acp", "--stdio")))
+    }
+    return(list(name = "antigravity", argv = NULL))
+  }
+
+  list(name = norm, argv = NULL)
 }

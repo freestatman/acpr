@@ -11,3 +11,4 @@
 ^docs$
 ^README\.Rmd$
 ^LICENSE\.md$
+\.shinychat$

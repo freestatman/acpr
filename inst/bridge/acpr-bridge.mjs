@@ -122,13 +122,13 @@ function createConversationRuntime(cfg) {
   const overrides = {};
   let agentName = cfg.agent;
   if (cfg.agentCommand) {
-    agentName = "acpr-custom";
+    agentName = cfg.agent ? `acpr-${cfg.agent}` : "acpr-custom";
     overrides[agentName] = cfg.agentCommand;
   }
   const agentRegistry = createAgentRegistry({ overrides });
   const sessionStore = new MemorySessionStore();
 
-  const runtime = createAcpRuntime({
+  const runtimeOpts = {
     cwd: cfg.cwd,
     sessionStore,
     agentRegistry,
@@ -137,7 +137,13 @@ function createConversationRuntime(cfg) {
     fs: cfg.fs === true,
     terminal: cfg.terminal === true,
     timeoutMs: cfg.timeoutMs || undefined
-  });
+  };
+
+  if (cfg.agentEnv && typeof cfg.agentEnv === "object" && Object.keys(cfg.agentEnv).length > 0) {
+    runtimeOpts.agentProcessEnv = cfg.agentEnv;
+  }
+
+  const runtime = createAcpRuntime(runtimeOpts);
 
   return { runtime, agentName };
 }
@@ -180,6 +186,7 @@ async function handleCreateConversation(req, res) {
   const cfg = {
     agent: body.agent || "claude",
     agentCommand: body.agentCommand || null,
+    agentEnv: body.agentEnv && typeof body.agentEnv === "object" ? body.agentEnv : null,
     cwd: body.cwd || process.cwd(),
     cwdIsTemp: Boolean(body.cwdIsTemp),
     permissions: body.permissions || "deny-all",
@@ -457,6 +464,18 @@ async function handleModels(req, res, url) {
   const agent = url.searchParams.get("agent") || "claude";
   const cwd = url.searchParams.get("cwd") || process.cwd();
   const agentCommand = url.searchParams.get("agentCommand") || null;
+  const agentEnvRaw = url.searchParams.get("agentEnv") || null;
+  let agentEnv = null;
+  if (agentEnvRaw) {
+    try {
+      const parsedEnv = JSON.parse(agentEnvRaw);
+      if (parsedEnv && typeof parsedEnv === "object") {
+        agentEnv = parsedEnv;
+      }
+    } catch {
+      // ignore invalid agentEnv query param
+    }
+  }
 
   try {
     const registry = createAgentRegistry();
@@ -468,11 +487,16 @@ async function handleModels(req, res, url) {
       cmdArgv = Array.isArray(resolved) ? resolved : resolved.split(/\s+/).filter(Boolean);
     }
 
-    const models = await inspectAgentModels({
+    const inspectOpts = {
       agentCommand: cmdArgv,
       cwd,
       timeoutMs: 30000
-    });
+    };
+    if (agentEnv && Object.keys(agentEnv).length > 0) {
+      inspectOpts.agentProcessEnv = agentEnv;
+    }
+
+    const models = await inspectAgentModels(inspectOpts);
 
     const data = [];
     if (models && Array.isArray(models.availableModels) && models.availableModels.length > 0) {

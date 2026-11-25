@@ -4,12 +4,16 @@
 \alias{models_acp}
 \title{List models advertised by an \code{acpx} agent}
 \usage{
-models_acp(agent = "claude", cwd = ".")
+models_acp(agent = "claude", cwd = ".", profile = NULL)
 }
 \arguments{
-\item{agent}{Agent name (for example \code{"claude"}, \code{"codex"}, \code{"gemini"}).}
+\item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
+\code{"gemini"}).}
 
 \item{cwd}{Optional working directory for inspection. Defaults to \code{"."}.}
+
+\item{profile}{Optional path to an isolated per-user credential profile
+directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}).}
 }
 \value{
 A \code{data.frame} with columns \code{id} and \code{name}.

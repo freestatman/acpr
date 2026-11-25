@@ -30,9 +30,9 @@ acpr never reads, stores or forwards subscription credentials; login happens in 
 
 ## One person, one subscription
 
-acpr is built for one person using their own subscription on their own machine: the R console, RStudio, Positron, or a Shiny app they run locally.
-Deployed multi-user apps (Posit Connect, shinyapps.io, shared servers) are out of scope, and acpr warns when it detects one.
-acpr does not help pool, share or resell a subscription.
+acpr is built so each user brings and authenticates their own subscription: locally in the R console, RStudio, Positron, or a Shiny app, or in a hosted app where every user signs in to their own isolated profile via the vendor's official web portal.
+When running in a deployed environment without an explicit isolated profile, acpr warns once.
+acpr never helps pool, share or resell one subscription across multiple users.
 
 ## Built like an r-lib package
 

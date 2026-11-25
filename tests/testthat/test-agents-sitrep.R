@@ -1,9 +1,9 @@
-test_that("acp_agents returns all 7 tier-1 agents with expected columns", {
+test_that("acp_agents returns all 8 tier-1 agents with expected columns", {
   df <- acp_agents()
   expect_s3_class(df, "data.frame")
   expect_named(df, c("name", "tier", "command", "installed"))
   tier1 <- df$name[df$tier == 1L]
-  expect_setequal(tier1, c("claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi"))
+  expect_setequal(tier1, c("antigravity", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi"))
   expect_type(df$installed, "logical")
 })
 
