@@ -8,3 +8,5 @@
 .worktrees/
 node_modules/
 .shinychat/
+
+tmp.R

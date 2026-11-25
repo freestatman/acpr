@@ -12,3 +12,5 @@
 ^README\.Rmd$
 ^LICENSE\.md$
 \.shinychat$
+
+^tmp\.R$
