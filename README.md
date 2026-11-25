@@ -15,7 +15,7 @@ That means it works anywhere ellmer works, including [shinychat](https://posit-d
 
 ```r
 # install.packages("pak")
-pak::pak("OWNER/acpr")
+pak::pak("freestatman/acpr")
 ```
 
 acpr needs [Node.js](https://nodejs.org) 22.13 or newer, plus the CLI of each agent you want to use, installed and logged in (for example `claude`, `codex`, `gemini`, `copilot`).
