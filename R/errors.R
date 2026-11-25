@@ -1,8 +1,13 @@
-acpr_abort <- function(message, class = NULL, ..., call = rlang::caller_env()) {
+acpr_abort <- function(message,
+                       class = NULL,
+                       ...,
+                       call = rlang::caller_env(),
+                       .envir = parent.frame()) {
   cli::cli_abort(
     message,
     class = unique(c(class, "acpr_error")),
     call = call,
+    .envir = .envir,
     ...
   )
 }
