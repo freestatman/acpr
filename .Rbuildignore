@@ -1,0 +1,13 @@
+^.*\.Rproj$
+^\.Rproj\.user$
+^\.git$
+^\.github$
+^\.worktrees$
+^\.superpowers$
+^plan\.md$
+^VISION\.md$
+^AGENTS\.md$
+^design$
+^docs$
+^README\.Rmd$
+^LICENSE\.md$
