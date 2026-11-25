@@ -14,13 +14,14 @@ Depends:
     R (>= 4.1.0)
 Imports:
     cli,
+    ellmer,
+    httr2,
     jsonlite,
     lifecycle,
     processx,
     rlang
 Suggests:
-    ellmer,
-    httr2,
+    coro,
     shiny,
     shinychat,
     testthat (>= 3.0.0),
