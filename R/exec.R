@@ -11,7 +11,9 @@
 #' @param prompt Character scalar prompt text.
 #' @param agent Agent name (for example `"claude"`, `"codex"`, `"gemini"`,
 #'   `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw command
-#'   (via `I("...")`) passed to `acpx --agent`.
+#'   (via `I("...")`) passed to `acpx --agent` (note: `acpx` does not support
+#'   raw `--agent` command strings on Windows; configure custom agents in
+#'   `.acpxrc.json` with an `argv` array instead).
 #' @param ... Must be empty; reserved for future extensions.
 #' @param cwd Working directory for the agent. `NULL` (default) creates an empty
 #'   temporary directory that is removed after the call finishes.
@@ -57,17 +59,17 @@ acp_exec_events <- function(prompt,
   rlang::check_dots_empty()
   permissions <- rlang::arg_match(permissions)
 
-  if (!is.character(prompt) || length(prompt) != 1L || !nzchar(trimws(prompt))) {
+  if (!is.character(prompt) || length(prompt) != 1L || is.na(prompt) || !nzchar(trimws(prompt))) {
     acpr_abort("{.arg prompt} must be a non-empty character scalar.", class = "acpr_error_usage")
   }
-  if (!is.character(agent) || length(agent) != 1L || !nzchar(agent)) {
+  if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
     acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
   }
-  if (!is.null(model) && (!is.character(model) || length(model) != 1L || !nzchar(model))) {
+  if (!is.null(model) && (!is.character(model) || length(model) != 1L || is.na(model) || !nzchar(model))) {
     acpr_abort("{.arg model} must be `NULL` or a non-empty character scalar.", class = "acpr_error_usage")
   }
-  if (!is.null(timeout) && (!is.numeric(timeout) || length(timeout) != 1L || is.na(timeout) || timeout <= 0)) {
-    acpr_abort("{.arg timeout} must be `NULL` or a positive number of seconds.", class = "acpr_error_usage")
+  if (!is.null(timeout) && (!is.numeric(timeout) || length(timeout) != 1L || is.na(timeout) || !is.finite(timeout) || timeout <= 0)) {
+    acpr_abort("{.arg timeout} must be `NULL` or a positive finite number of seconds.", class = "acpr_error_usage")
   }
 
   cwd_is_temp <- is.null(cwd)
@@ -76,7 +78,7 @@ acp_exec_events <- function(prompt,
     dir.create(cwd, recursive = TRUE, showWarnings = FALSE)
     on.exit(unlink(cwd, recursive = TRUE), add = TRUE)
   } else {
-    if (!is.character(cwd) || length(cwd) != 1L || !dir.exists(cwd)) {
+    if (!is.character(cwd) || length(cwd) != 1L || is.na(cwd) || !dir.exists(cwd)) {
       acpr_abort("{.arg cwd} must be an existing directory: {.path {cwd}}.", class = "acpr_error_usage")
     }
     cwd <- normalizePath(cwd, mustWork = TRUE)
@@ -97,9 +99,9 @@ acp_exec_events <- function(prompt,
   }
 
   if (inherits(agent, "AsIs")) {
-    args <- c(args, "--agent", unclass(agent), "exec", prompt)
+    args <- c(args, "--agent", unclass(agent), "exec", "--", prompt)
   } else {
-    args <- c(args, agent, "exec", prompt)
+    args <- c(args, agent, "exec", "--", prompt)
   }
 
   res <- acpx_run(args = args, cwd = cwd, timeout = if (is.null(timeout)) NULL else timeout + 15)

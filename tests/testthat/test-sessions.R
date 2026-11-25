@@ -18,5 +18,9 @@ test_that("session functions construct exact acpx subcommands and parse JSON", {
   expect_true(all(c("codex", "sessions", "history", "work", "--limit", "10") %in% calls[[3]]))
 
   acp_sessions("claude", cwd = ".")
-  expect_true(all(c("claude", "sessions", "list", "--local") %in% calls[[4]]))
+  expect_true(all(c("claude", "sessions", "list", "--local", "--filter-cwd") %in% calls[[4]]))
+
+  expect_error(acp_session_history("claude", limit = 1.5), class = "acpr_error_usage")
+  expect_error(acp_session_history("claude", limit = Inf), class = "acpr_error_usage")
+  expect_error(acp_session_new(NA_character_), class = "acpr_error_usage")
 })

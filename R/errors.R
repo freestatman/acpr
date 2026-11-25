@@ -13,6 +13,9 @@ acpr_abort <- function(message,
 }
 
 acpr_exit_code_class <- function(status) {
+  if (length(status) != 1L || is.na(status)) {
+    return("acpr_error_agent")
+  }
   status <- as.integer(status)
   switch(
     as.character(status),
@@ -26,13 +29,44 @@ acpr_exit_code_class <- function(status) {
   )
 }
 
+acpr_extract_stdout_error <- function(stdout) {
+  if (!is.character(stdout) || length(stdout) == 0L) {
+    return("")
+  }
+  events <- parse_acp_ndjson(stdout)
+  msgs <- vapply(
+    events,
+    function(ev) {
+      if (identical(ev$type, "error") && is.character(ev$text) && length(ev$text) == 1L && nzchar(ev$text)) {
+        ev$text
+      } else {
+        ""
+      }
+    },
+    character(1)
+  )
+  msgs <- msgs[nzchar(msgs)]
+  if (length(msgs) > 0L) {
+    return(paste(unique(msgs), collapse = "\n"))
+  }
+  ""
+}
+
 acpr_abort_exit_code <- function(status,
                                  stderr = "",
+                                 stdout = "",
                                  cmd = "acpx",
                                  call = rlang::caller_env()) {
-  status <- as.integer(status)
+  status <- if (length(status) == 1L && !is.na(status)) as.integer(status) else 1L
   cls <- acpr_exit_code_class(status)
-  detail <- trimws(paste(stderr, collapse = "\n"))
+
+  stderr_txt <- if (is.character(stderr) && length(stderr) > 0L) {
+    trimws(paste(stderr[!is.na(stderr)], collapse = "\n"))
+  } else {
+    ""
+  }
+  stdout_err <- acpr_extract_stdout_error(stdout)
+  detail <- paste(unique(c(stderr_txt, stdout_err)[nzchar(c(stderr_txt, stdout_err))]), collapse = "\n")
 
   summary <- switch(
     cls,

@@ -40,3 +40,27 @@ test_that("check_node_version errors on missing or old node and passes on >= 22.
   )
   expect_identical(check_node_version(node = "/usr/bin/node"), numeric_version("22.13.0"))
 })
+
+test_that("acp_path ignores directories and non-character options", {
+  d <- withr::local_tempdir()
+  withr::local_options(acpr.acpx_path = d)
+  withr::local_envvar(ACPR_ACPX = d)
+  testthat::local_mocked_bindings(
+    acp_managed_bin = function() "",
+    acp_which = function(cmd) ""
+  )
+  expect_null(acp_path(error = FALSE))
+
+  withr::local_options(acpr.acpx_path = 123)
+  expect_null(acp_path(error = FALSE))
+})
+
+test_that("acp_install rejects NA version and missing npm", {
+  testthat::local_mocked_bindings(
+    check_node_version = function(...) numeric_version("22.13.0"),
+    acp_managed_bin = function() "",
+    acp_which = function(cmd) ""
+  )
+  expect_error(acp_install(version = NA_character_), class = "acpr_error_usage")
+  expect_error(acp_install(version = "0.22.0"), class = "acpr_error_not_installed")
+})

@@ -13,7 +13,7 @@
 acp_install <- function(version = acp_supported_version(), force = FALSE) {
   check_node_version()
 
-  if (!is.character(version) || length(version) != 1L || !nzchar(version)) {
+  if (!is.character(version) || length(version) != 1L || is.na(version) || !nzchar(version)) {
     acpr_abort("{.arg version} must be a non-empty character scalar.", class = "acpr_error_usage")
   }
   if (!is.logical(force) || length(force) != 1L || is.na(force)) {

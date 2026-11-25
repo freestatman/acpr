@@ -9,7 +9,7 @@ acp_managed_dir <- function() {
 acp_managed_bin <- function() {
   bin <- if (.Platform$OS.type == "windows") "acpx.cmd" else "acpx"
   path <- file.path(acp_managed_dir(), "node_modules", ".bin", bin)
-  if (file.exists(path)) path else ""
+  if (file.exists(path) && !dir.exists(path)) path else ""
 }
 
 acp_which <- function(cmd) {
@@ -21,24 +21,24 @@ acp_node_path <- function() {
 }
 
 acp_node_version <- function(node = acp_node_path()) {
-  if (!is.character(node) || length(node) != 1L || !nzchar(node)) {
+  if (!is.character(node) || length(node) != 1L || is.na(node) || !nzchar(node)) {
     return(NULL)
   }
   res <- tryCatch(
     processx::run(node, "--version", error_on_status = FALSE, timeout = 5),
     error = function(e) NULL
   )
-  if (is.null(res) || res$status != 0L) {
+  if (is.null(res) || is.na(res$status) || res$status != 0L) {
     return(NULL)
   }
-  ver_str <- sub("^v", "", trimws(res$stdout))
+  ver_str <- sub("[-+].*$", "", sub("^v", "", trimws(res$stdout)))
   tryCatch(numeric_version(ver_str), error = function(e) NULL)
 }
 
 check_node_version <- function(min = acp_min_node_version(),
                                node = acp_node_path(),
                                call = rlang::caller_env()) {
-  if (!is.character(node) || length(node) != 1L || !nzchar(node)) {
+  if (!is.character(node) || length(node) != 1L || is.na(node) || !nzchar(node)) {
     acpr_abort(
       c(
         "Node.js (>= {min}) is required by {.pkg acpr} but was not found on {.envvar PATH}.",
@@ -75,8 +75,17 @@ check_node_version <- function(min = acp_min_node_version(),
   ver
 }
 
+acp_is_valid_file <- function(path) {
+  is.character(path) &&
+    length(path) == 1L &&
+    !is.na(path) &&
+    nzchar(path) &&
+    file.exists(path) &&
+    !dir.exists(path)
+}
+
 acp_path <- function(error = TRUE, call = rlang::caller_env()) {
-  candidates <- c(
+  candidates <- list(
     getOption("acpr.acpx_path", default = ""),
     Sys.getenv("ACPR_ACPX", unset = ""),
     acp_managed_bin(),
@@ -84,7 +93,7 @@ acp_path <- function(error = TRUE, call = rlang::caller_env()) {
   )
 
   for (cand in candidates) {
-    if (is.character(cand) && length(cand) == 1L && nzchar(cand) && file.exists(cand)) {
+    if (acp_is_valid_file(cand)) {
       return(cand)
     }
   }
@@ -112,9 +121,24 @@ acp_path <- function(error = TRUE, call = rlang::caller_env()) {
 acp_version <- function() {
   check_node_version()
   bin <- acp_path(error = TRUE)
-  res <- processx::run(bin, "--version", error_on_status = FALSE, timeout = 10)
-  if (res$status != 0L) {
-    acpr_abort_exit_code(res$status, stderr = res$stderr, cmd = "acpx")
+  res <- tryCatch(
+    processx::run(bin, "--version", error_on_status = FALSE, timeout = 10),
+    error = function(e) {
+      acpr_abort(
+        c(
+          "Failed to run {.path {bin}}.",
+          x = "{conditionMessage(e)}",
+          i = "Ensure {.code acpx} is executable or reinstall with {.fn acp_install}."
+        ),
+        class = "acpr_error_not_installed"
+      )
+    }
+  )
+  if (isTRUE(res$timeout)) {
+    acpr_abort_exit_code(3L, stderr = res$stderr, stdout = res$stdout, cmd = "acpx")
+  }
+  if (is.na(res$status) || res$status != 0L) {
+    acpr_abort_exit_code(res$status, stderr = res$stderr, stdout = res$stdout, cmd = "acpx")
   }
   trimws(res$stdout)
 }

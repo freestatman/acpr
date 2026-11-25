@@ -43,4 +43,12 @@ test_that("acp_exec preserves explicit cwd and passes model and permissions", {
   expect_true("--approve-reads" %in% captured$args)
   expect_false("--no-fs" %in% captured$args)
   expect_true(all(c("--model", "gpt-5.4") %in% captured$args))
+  expect_true(all(c("--cwd", normalizePath(proj_dir)) %in% captured$args))
+  expect_true("--" %in% captured$args)
+})
+
+test_that("acp_exec rejects NA_character_ and infinite timeout", {
+  expect_error(acp_exec(NA_character_), class = "acpr_error_usage")
+  expect_error(acp_exec("hi", agent = NA_character_), class = "acpr_error_usage")
+  expect_error(acp_exec("hi", timeout = Inf), class = "acpr_error_usage")
 })

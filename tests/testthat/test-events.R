@@ -30,3 +30,19 @@ test_that("parse_acp_ndjson handles JSON-RPC errors and empty input", {
   expect_identical(ev[[1]]$type, "error")
   expect_identical(ev[[1]]$text, "boom")
 })
+
+test_that("parse_acp_ndjson survives unexpected JSON field types and multi-line vectors", {
+  weird <- c(
+    '{"error":"atomic boom"}\n{"method":"session/update","params":"bad"}',
+    '{"method":"session/update","params":{"update":"bad"}}',
+    '{"method":"session/update","params":{"update":{"sessionUpdate":["a","b"]}}}',
+    '{"method":"session/update","params":{"update":{"sessionUpdate":123}}}',
+    '{"result":{"stopReason":[]}}'
+  )
+  ev <- parse_acp_ndjson(weird)
+  expect_length(ev, 6L)
+  expect_identical(ev[[1]]$type, "error")
+  expect_identical(ev[[1]]$text, "atomic boom")
+  expect_identical(ev[[5]]$type, "unknown")
+  expect_identical(acp_events_stop_reason(ev), NA_character_)
+})

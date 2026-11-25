@@ -30,7 +30,9 @@ acp_exec_events(
 
 \item{agent}{Agent name (for example \code{"claude"}, \code{"codex"}, \code{"gemini"},
 \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw command
-(via \code{I("...")}) passed to \code{acpx --agent}.}
+(via \code{I("...")}) passed to \code{acpx --agent} (note: \code{acpx} does not support
+raw \code{--agent} command strings on Windows; configure custom agents in
+\code{.acpxrc.json} with an \code{argv} array instead).}
 
 \item{...}{Must be empty; reserved for future extensions.}
 
