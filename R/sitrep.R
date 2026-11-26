@@ -52,6 +52,15 @@ acp_sitrep <- function() {
     cli::cli_alert_info("Run {.fn acp_install} to install acpx {supported}.")
   }
 
+  bridge <- acp_bridge_status()
+  if (isTRUE(bridge$running)) {
+    cli::cli_alert_success(
+      "Local bridge running on {.url {bridge$url}} (PID {bridge$pid}, {bridge$conversations} conversation{?s})"
+    )
+  } else {
+    cli::cli_alert_info("Local bridge not running (starts lazily on first {.fn chat_acp} call)")
+  }
+
   cli::cli_h2("First-class agents")
   for (i in seq_len(nrow(tier1))) {
     nm <- tier1$name[[i]]

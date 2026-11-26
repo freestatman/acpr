@@ -73,3 +73,24 @@ acp_install <- function(version = acp_supported_version(), force = FALSE) {
   cli::cli_alert_success("Installed {.code {pkg_spec}} at {.path {bin}}.")
   invisible(bin)
 }
+
+#' Uninstall `acpr`'s managed `acpx` installation
+#'
+#' Stops the local `acpr` bridge if running and removes the `acpx` copy
+#' installed by [acp_install()] inside `tools::R_user_dir("acpr", "data")`.
+#' Never modifies any global `npm` installation on `PATH`.
+#'
+#' @return `TRUE` if the managed installation was removed, or `FALSE` if it was
+#'   not present, invisibly.
+#' @export
+acp_uninstall <- function() {
+  try(acp_bridge_stop(), silent = TRUE)
+  dir <- acp_managed_dir()
+  if (!dir.exists(dir)) {
+    cli::cli_alert_info("No managed {.code acpx} installation found at {.path {dir}}.")
+    return(invisible(FALSE))
+  }
+  unlink(dir, recursive = TRUE, force = TRUE)
+  cli::cli_alert_success("Removed managed {.code acpx} installation at {.path {dir}}.")
+  invisible(TRUE)
+}

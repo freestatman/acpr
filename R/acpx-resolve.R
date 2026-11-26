@@ -142,3 +142,42 @@ acp_version <- function() {
   }
   trimws(res$stdout)
 }
+
+#' Check whether `acpx` (and optionally an agent CLI) is available
+#'
+#' Returns `TRUE` when Node.js (>= 22.13.0) and the `acpx` CLI are available on
+#' this machine. When `agent` is supplied, also verifies that the corresponding
+#' agent CLI is installed on `PATH`.
+#'
+#' @param agent Optional agent name (for example `"codex"`, `"antigravity"`,
+#'   `"claude"`). `NULL` checks only Node.js and `acpx`.
+#'
+#' @return A logical scalar (`TRUE` or `FALSE`). Never throws an error.
+#' @export
+acp_available <- function(agent = NULL) {
+  node_path <- acp_node_path()
+  node_ver <- acp_node_version(node_path)
+  if (is.null(node_ver) || node_ver < numeric_version(acp_min_node_version())) {
+    return(FALSE)
+  }
+
+  acpx_bin <- acp_path(error = FALSE)
+  if (is.null(acpx_bin) || !nzchar(acpx_bin)) {
+    return(FALSE)
+  }
+
+  if (is.null(agent)) {
+    return(TRUE)
+  }
+  if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
+    return(FALSE)
+  }
+
+  norm <- acp_normalize_agent(agent)
+  reg <- acp_agents()
+  idx <- which(reg$name == norm)
+  if (length(idx) == 1L) {
+    return(isTRUE(reg$installed[[idx]]))
+  }
+  nzchar(acp_which(norm))
+}

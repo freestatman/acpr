@@ -194,6 +194,7 @@ async function handleCreateConversation(req, res) {
     terminal: Boolean(body.terminal),
     systemPrompt: body.systemPrompt || null,
     model: body.model || null,
+    resumeSessionId: body.resumeSessionId || null,
     showActivity: Boolean(body.showActivity),
     timeoutMs: body.timeoutMs ? Number(body.timeoutMs) : null
   };
@@ -305,6 +306,10 @@ async function handleChatCompletions(req, res, conv) {
       mode: "persistent",
       cwd: conv.cfg.cwd
     };
+
+    if (conv.sessionCounter === 1 && conv.cfg.resumeSessionId) {
+      ensureInput.resumeSessionId = conv.cfg.resumeSessionId;
+    }
 
     if (isClaude && systemPrompt) {
       ensureInput.sessionOptions = {

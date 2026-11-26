@@ -412,3 +412,16 @@ acp_auth_logout <- function(agent, profile = NULL) {
   }
   invisible(FALSE)
 }
+
+#' @export
+print.acpr_auth_session <- function(x, ...) {
+  cat(sprintf("<acpr_auth_session:%s> (%s)\n", x$agent, x$flow))
+  cat(sprintf("  Portal URL: %s\n", x$url))
+  if (!is.null(x$user_code)) {
+    cat(sprintf("  Device code: %s\n", x$user_code))
+  }
+  if (!is.null(x$profile)) {
+    cat(sprintf("  Profile: %s\n", x$profile))
+  }
+  invisible(x)
+}

@@ -13,6 +13,7 @@ chat_acp(
   cwd = NULL,
   permissions = c("deny-all", "approve-reads", "approve-all"),
   profile = NULL,
+  resume = NULL,
   show_activity = FALSE,
   timeout = NULL,
   echo = NULL
@@ -41,6 +42,9 @@ temporary directory scoped to this chat.}
 \item{profile}{Optional path to an isolated per-user credential profile
 directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}). When \code{NULL}, uses the
 host user's default CLI login.}
+
+\item{resume}{Optional existing ACP session ID to resume on the agent side
+(\code{resumeSessionId}).}
 
 \item{show_activity}{If \code{TRUE}, include short status lines for the agent's
 own tool calls in the assistant stream. Defaults to \code{FALSE}.}

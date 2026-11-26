@@ -25,6 +25,8 @@
 #' @param profile Optional path to an isolated per-user credential profile
 #'   directory (for example from [acp_profile_dir()]). When `NULL`, uses the
 #'   host user's default CLI login.
+#' @param resume Optional existing ACP session ID to resume on the agent side
+#'   (`resumeSessionId`).
 #' @param show_activity If `TRUE`, include short status lines for the agent's
 #'   own tool calls in the assistant stream. Defaults to `FALSE`.
 #' @param timeout Optional per-turn timeout in seconds.
@@ -44,6 +46,7 @@ chat_acp <- function(agent = "claude",
                      cwd = NULL,
                      permissions = c("deny-all", "approve-reads", "approve-all"),
                      profile = NULL,
+                     resume = NULL,
                      show_activity = FALSE,
                      timeout = NULL,
                      echo = NULL) {
@@ -77,6 +80,9 @@ chat_acp <- function(agent = "claude",
   }
   if (!is.null(timeout) && (!is.numeric(timeout) || length(timeout) != 1L || is.na(timeout) || !is.finite(timeout) || timeout <= 0)) {
     acpr_abort("{.arg timeout} must be `NULL` or a positive finite number of seconds.", class = "acpr_error_usage")
+  }
+  if (!is.null(resume) && (!is.character(resume) || length(resume) != 1L || is.na(resume) || !nzchar(resume))) {
+    acpr_abort("{.arg resume} must be `NULL` or a non-empty character scalar.", class = "acpr_error_usage")
   }
 
   agent_env <- acp_profile_env(agent_name, profile)
@@ -119,6 +125,7 @@ chat_acp <- function(agent = "claude",
       terminal = terminal_enabled,
       systemPrompt = system_prompt,
       model = model,
+      resumeSessionId = resume,
       showActivity = show_activity,
       timeoutMs = if (is.null(timeout)) NULL else as.integer(round(timeout * 1000))
     )

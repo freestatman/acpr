@@ -21,7 +21,9 @@ test_that("parse_acp_ndjson parses message, thought, tool_call, result, and skip
 })
 
 test_that("parse_acp_ndjson handles JSON-RPC errors and empty input", {
-  expect_identical(parse_acp_ndjson(character()), list())
+  empty_ev <- parse_acp_ndjson(character())
+  expect_s3_class(empty_ev, "acpr_events")
+  expect_length(empty_ev, 0L)
   expect_identical(acp_events_text(list()), "")
   expect_identical(acp_events_stop_reason(list()), NA_character_)
 
