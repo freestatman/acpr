@@ -1,3 +1,184 @@
+#' Live web-portal authentication session
+#'
+#' An `R6` class returned by [acp_auth_start()] that encapsulates a running
+#' vendor CLI web-portal login process (`codex login --device-auth` or
+#' `agy acp --login`), tracks its status, and cleans up the child process
+#' automatically on garbage collection.
+#'
+#' @export
+AcpAuthSession <- R6::R6Class(
+  "AcpAuthSession",
+  public = list(
+    #' @field agent Canonical agent name (`"codex"` or `"antigravity"`).
+    agent = NULL,
+    #' @field profile Isolated profile directory path, or `NULL` for host default.
+    profile = NULL,
+    #' @field flow Login flow type (`"device_code"` or `"oauth_code"`).
+    flow = NULL,
+    #' @field url Web portal URL to open in a browser.
+    url = NULL,
+    #' @field user_code One-time device code (Codex) or `NULL`.
+    user_code = NULL,
+    #' @field needs_code_paste Logical; `TRUE` when the user must paste an OAuth
+    #'   code or callback URL back via `$submit()`.
+    needs_code_paste = FALSE,
+    #' @field output Initial stdout/stderr captured while starting login.
+    output = "",
+
+    #' @description Create a new `AcpAuthSession` handle.
+    #' @param agent Canonical agent name.
+    #' @param profile Profile directory path or `NULL`.
+    #' @param flow Flow type (`"device_code"` or `"oauth_code"`).
+    #' @param url Web portal URL.
+    #' @param user_code Device code or `NULL`.
+    #' @param needs_code_paste Logical flag.
+    #' @param proc Supervised `processx::process` handle.
+    #' @param output Initial captured CLI output.
+    initialize = function(agent,
+                          profile,
+                          flow,
+                          url,
+                          user_code = NULL,
+                          needs_code_paste = FALSE,
+                          proc,
+                          output = "") {
+      self$agent <- agent
+      self$profile <- profile
+      self$flow <- flow
+      self$url <- url
+      self$user_code <- user_code
+      self$needs_code_paste <- isTRUE(needs_code_paste)
+      self$output <- output
+      private$proc <- proc
+      private$settled <- NULL
+      private$cancelled <- FALSE
+    },
+
+    #' @description Check whether the backing login process is still running.
+    #' @return Logical scalar.
+    is_alive = function() {
+      !is.null(private$proc) &&
+        inherits(private$proc, "process") &&
+        isTRUE(tryCatch(private$proc$is_alive(), error = function(e) FALSE))
+    },
+
+    #' @description Poll login completion without blocking.
+    #' @return A list with `status` (`"pending"`, `"authenticated"`,
+    #'   `"cancelled"`, or `"failed"`) and `message`.
+    poll = function() {
+      if (!is.null(private$settled)) {
+        return(private$settled)
+      }
+      if (isTRUE(private$cancelled)) {
+        private$settled <- list(status = "cancelled", message = "Sign-in cancelled.")
+        return(private$settled)
+      }
+
+      extra <- c(
+        tryCatch(private$proc$read_output_lines(), error = function(e) character()),
+        tryCatch(private$proc$read_error_lines(), error = function(e) character())
+      )
+      msg <- trimws(acp_strip_ansi(paste(extra, collapse = "\n")))
+
+      if (self$is_alive()) {
+        return(list(status = "pending", message = if (nzchar(msg)) msg else "Waiting for browser sign-in..."))
+      }
+
+      status <- tryCatch(private$proc$get_exit_status(), error = function(e) NA_integer_)
+      res <- if (!is.na(status) && status == 0L) {
+        list(status = "authenticated", message = if (nzchar(msg)) msg else "Signed in successfully.")
+      } else {
+        list(status = "failed", message = if (nzchar(msg)) msg else paste("Login exited with status", status))
+      }
+      private$settled <- res
+      res
+    },
+
+    #' @description Submit an authorization code or callback URL via stdin.
+    #' @param code Non-empty character scalar code or callback URL.
+    #' @param timeout Seconds to wait for the CLI to finish exchanging the code.
+    #' @return A list with `status` and `message`.
+    submit = function(code, timeout = 15) {
+      if (!is.character(code) || length(code) != 1L || is.na(code) || !nzchar(trimws(code))) {
+        acpr_abort("{.arg code} must be a non-empty authorization code or callback URL.", class = "acpr_error_usage")
+      }
+      if (!self$is_alive()) {
+        return(self$poll())
+      }
+
+      private$proc$write_input(paste0(trimws(code), "\n"))
+
+      deadline <- proc.time()[["elapsed"]] + timeout
+      extra <- character()
+      while (proc.time()[["elapsed"]] < deadline) {
+        extra <- c(
+          extra,
+          tryCatch(private$proc$read_output_lines(), error = function(e) character()),
+          tryCatch(private$proc$read_error_lines(), error = function(e) character())
+        )
+        if (!self$is_alive()) break
+        Sys.sleep(0.05)
+      }
+
+      if (self$is_alive()) {
+        return(list(status = "pending", message = "Still completing authentication..."))
+      }
+
+      status <- tryCatch(private$proc$get_exit_status(), error = function(e) NA_integer_)
+      msg <- trimws(acp_strip_ansi(paste(extra, collapse = "\n")))
+      res <- if (!is.na(status) && status == 0L) {
+        list(status = "authenticated", message = if (nzchar(msg)) msg else "Signed in successfully.")
+      } else {
+        list(status = "failed", message = if (nzchar(msg)) msg else paste("Login exited with status", status))
+      }
+      private$settled <- res
+      res
+    },
+
+    #' @description Cancel the login flow and terminate the child process.
+    #' @return `TRUE` if a running process was terminated, `FALSE` otherwise,
+    #'   invisibly.
+    cancel = function() {
+      was_alive <- self$is_alive()
+      if (was_alive) {
+        try(private$proc$kill(), silent = TRUE)
+        private$cancelled <- TRUE
+        private$settled <- list(status = "cancelled", message = "Sign-in cancelled.")
+      }
+      invisible(was_alive)
+    },
+
+    #' @description Print a concise summary of this auth session.
+    #' @param ... Ignored.
+    print = function(...) {
+      state <- if (!is.null(private$settled)) {
+        private$settled$status
+      } else if (self$is_alive()) {
+        "pending"
+      } else {
+        "finished"
+      }
+      cat(sprintf("<AcpAuthSession:%s> (%s, %s)\n", self$agent, self$flow, state))
+      cat(sprintf("  Portal URL: %s\n", self$url))
+      if (!is.null(self$user_code)) {
+        cat(sprintf("  Device code: %s\n", self$user_code))
+      }
+      if (!is.null(self$profile)) {
+        cat(sprintf("  Profile: %s\n", self$profile))
+      }
+      invisible(self)
+    }
+  ),
+  private = list(
+    proc = NULL,
+    settled = NULL,
+    cancelled = FALSE,
+    finalize = function() {
+      try(self$cancel(), silent = TRUE)
+    }
+  )
+)
+
 #' Per-user isolated authentication profiles and web-portal sign-in
 #'
 #' These functions support isolating agent credentials per user or per Shiny
@@ -12,7 +193,7 @@
 #' @param profile Optional path to an isolated credential profile directory (for
 #'   example from `acp_profile_dir()`). `NULL` uses the host user's default CLI
 #'   profile.
-#' @param auth An `"acpr_auth_session"` object returned by `acp_auth_start()`.
+#' @param auth An [AcpAuthSession] R6 object returned by `acp_auth_start()`.
 #' @param code Authorization code or full callback URL pasted by the user for
 #'   OAuth code flows (such as Antigravity).
 #' @param timeout Timeout in seconds to wait for initial login URL output or
@@ -24,11 +205,12 @@
 #'   variables that isolate `agent` to `profile`.
 #' - `acp_auth_status()` returns a list with `authenticated` (logical), `agent`,
 #'   `profile`, and `detail`.
-#' - `acp_auth_start()` returns an `"acpr_auth_session"` object containing
-#'   `url`, `user_code`, `flow`, `needs_code_paste`, `agent`, `profile`, and
-#'   the supervised `processx` handle `proc`.
+#' - `acp_auth_start()` returns an [AcpAuthSession] R6 object with fields `url`,
+#'   `user_code`, `flow`, `needs_code_paste`, `agent`, `profile`, and methods
+#'   `$poll()`, `$submit()`, and `$cancel()`.
 #' - `acp_auth_poll()` and `acp_auth_submit()` return a list with `status`
-#'   (`"pending"`, `"authenticated"`, or `"failed"`) and `message`.
+#'   (`"pending"`, `"authenticated"`, `"cancelled"`, or `"failed"`) and
+#'   `message`.
 #' - `acp_auth_cancel()` and `acp_auth_logout()` return `TRUE`/`FALSE`
 #'   invisibly.
 #' @name acp_auth
@@ -98,7 +280,6 @@ acp_parse_auth_output <- function(text, flow = c("device_code", "oauth_code")) {
 
   user_code <- NULL
   if (identical(flow, "device_code")) {
-    # Matches OpenAI device codes such as 2OK0-80SBW or ABCD-1234
     code_match <- regmatches(
       clean,
       regexpr("(?<![A-Za-z0-9-])[A-Z0-9]{4,5}-[A-Z0-9]{4,5}(?![A-Za-z0-9-])", clean, perl = TRUE)
@@ -304,91 +485,43 @@ acp_auth_start <- function(agent, profile = NULL, timeout = 10) {
     )
   }
 
-  structure(
-    list(
-      agent = norm,
-      profile = profile,
-      flow = flow,
-      url = parsed$url,
-      user_code = parsed$user_code,
-      needs_code_paste = needs_code_paste,
-      proc = proc,
-      output = parsed$raw
-    ),
-    class = "acpr_auth_session"
+  AcpAuthSession$new(
+    agent = norm,
+    profile = profile,
+    flow = flow,
+    url = parsed$url,
+    user_code = parsed$user_code,
+    needs_code_paste = needs_code_paste,
+    proc = proc,
+    output = parsed$raw
   )
 }
 
 #' @rdname acp_auth
 #' @export
 acp_auth_submit <- function(auth, code, timeout = 15) {
-  if (!inherits(auth, "acpr_auth_session")) {
-    acpr_abort("{.arg auth} must be an {.cls acpr_auth_session} from {.fn acp_auth_start}.", class = "acpr_error_usage")
+  if (!inherits(auth, "AcpAuthSession")) {
+    acpr_abort("{.arg auth} must be an {.cls AcpAuthSession} from {.fn acp_auth_start}.", class = "acpr_error_usage")
   }
-  if (!is.character(code) || length(code) != 1L || is.na(code) || !nzchar(trimws(code))) {
-    acpr_abort("{.arg code} must be a non-empty authorization code or callback URL.", class = "acpr_error_usage")
-  }
-  if (!auth$proc$is_alive()) {
-    return(acp_auth_poll(auth))
-  }
-
-  auth$proc$write_input(paste0(trimws(code), "\n"))
-
-  deadline <- proc.time()[["elapsed"]] + timeout
-  extra <- character()
-  while (proc.time()[["elapsed"]] < deadline) {
-    extra <- c(extra, auth$proc$read_output_lines(), auth$proc$read_error_lines())
-    if (!auth$proc$is_alive()) break
-    Sys.sleep(0.1)
-  }
-
-  if (auth$proc$is_alive()) {
-    return(list(status = "pending", message = "Still completing authentication..."))
-  }
-
-  status <- auth$proc$get_exit_status()
-  msg <- trimws(acp_strip_ansi(paste(extra, collapse = "\n")))
-  if (!is.na(status) && status == 0L) {
-    list(status = "authenticated", message = if (nzchar(msg)) msg else "Signed in successfully.")
-  } else {
-    list(status = "failed", message = if (nzchar(msg)) msg else paste("Login exited with status", status))
-  }
+  auth$submit(code = code, timeout = timeout)
 }
 
 #' @rdname acp_auth
 #' @export
 acp_auth_poll <- function(auth) {
-  if (!inherits(auth, "acpr_auth_session")) {
-    acpr_abort("{.arg auth} must be an {.cls acpr_auth_session} from {.fn acp_auth_start}.", class = "acpr_error_usage")
+  if (!inherits(auth, "AcpAuthSession")) {
+    acpr_abort("{.arg auth} must be an {.cls AcpAuthSession} from {.fn acp_auth_start}.", class = "acpr_error_usage")
   }
-
-  extra <- c(auth$proc$read_output_lines(), auth$proc$read_error_lines())
-  msg <- trimws(acp_strip_ansi(paste(extra, collapse = "\n")))
-
-  if (auth$proc$is_alive()) {
-    return(list(status = "pending", message = if (nzchar(msg)) msg else "Waiting for browser sign-in..."))
-  }
-
-  status <- auth$proc$get_exit_status()
-  if (!is.na(status) && status == 0L) {
-    list(status = "authenticated", message = if (nzchar(msg)) msg else "Signed in successfully.")
-  } else {
-    list(status = "failed", message = if (nzchar(msg)) msg else paste("Login exited with status", status))
-  }
+  auth$poll()
 }
 
 #' @rdname acp_auth
 #' @export
 acp_auth_cancel <- function(auth) {
-  if (!inherits(auth, "acpr_auth_session")) {
+  if (!inherits(auth, "AcpAuthSession")) {
     return(invisible(FALSE))
   }
-  alive <- tryCatch(auth$proc$is_alive(), error = function(e) FALSE)
-  if (isTRUE(alive)) {
-    try(auth$proc$kill(), silent = TRUE)
-    return(invisible(TRUE))
-  }
-  invisible(FALSE)
+  auth$cancel()
 }
 
 #' @rdname acp_auth
@@ -411,17 +544,4 @@ acp_auth_logout <- function(agent, profile = NULL) {
     return(invisible(TRUE))
   }
   invisible(FALSE)
-}
-
-#' @export
-print.acpr_auth_session <- function(x, ...) {
-  cat(sprintf("<acpr_auth_session:%s> (%s)\n", x$agent, x$flow))
-  cat(sprintf("  Portal URL: %s\n", x$url))
-  if (!is.null(x$user_code)) {
-    cat(sprintf("  Device code: %s\n", x$user_code))
-  }
-  if (!is.null(x$profile)) {
-    cat(sprintf("  Profile: %s\n", x$profile))
-  }
-  invisible(x)
 }

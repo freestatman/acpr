@@ -211,7 +211,7 @@ server <- function(input, output, session) {
   start_portal_login <- function(agent, profile) {
     old <- pending_auth()
     if (!is.null(old)) {
-      acp_auth_cancel(old)
+      old$cancel()
       pending_auth(NULL)
     }
 
@@ -329,7 +329,7 @@ server <- function(input, output, session) {
   observeEvent(input$cancel_auth_btn, {
     auth <- pending_auth()
     if (!is.null(auth)) {
-      acp_auth_cancel(auth)
+      auth$cancel()
       pending_auth(NULL)
     }
     removeModal()
@@ -338,7 +338,7 @@ server <- function(input, output, session) {
   observeEvent(input$submit_oauth_btn, {
     auth <- pending_auth()
     req(auth, nzchar(trimws(input$oauth_code_input)))
-    res <- acp_auth_submit(auth, input$oauth_code_input)
+    res <- auth$submit(input$oauth_code_input)
     if (identical(res$status, "authenticated")) {
       pending_auth(NULL)
       removeModal()
@@ -356,7 +356,7 @@ server <- function(input, output, session) {
     if (is.null(auth) || !identical(auth$flow, "device_code")) {
       return()
     }
-    res <- acp_auth_poll(auth)
+    res <- auth$poll()
     if (identical(res$status, "authenticated")) {
       pending_auth(NULL)
       removeModal()
@@ -372,7 +372,7 @@ server <- function(input, output, session) {
   session$onSessionEnded(function() {
     auth <- isolate(pending_auth())
     if (!is.null(auth)) {
-      try(acp_auth_cancel(auth), silent = TRUE)
+      try(auth$cancel(), silent = TRUE)
     }
     cl <- isolate(active_client())
     if (!is.null(cl)) {

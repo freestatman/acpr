@@ -2,7 +2,9 @@
 "_PACKAGE"
 
 ## usethis namespace: start
+#' @importFrom httr2 request
 #' @importFrom lifecycle deprecated
+#' @importFrom R6 R6Class
 #' @importFrom rlang %||%
 ## usethis namespace: end
 NULL

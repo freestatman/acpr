@@ -41,7 +41,7 @@ profile.}
 \item{timeout}{Timeout in seconds to wait for initial login URL output or
 status probe.}
 
-\item{auth}{An \code{"acpr_auth_session"} object returned by \code{acp_auth_start()}.}
+\item{auth}{An \link{AcpAuthSession} R6 object returned by \code{acp_auth_start()}.}
 
 \item{code}{Authorization code or full callback URL pasted by the user for
 OAuth code flows (such as Antigravity).}
@@ -53,11 +53,12 @@ OAuth code flows (such as Antigravity).}
 variables that isolate \code{agent} to \code{profile}.
 \item \code{acp_auth_status()} returns a list with \code{authenticated} (logical), \code{agent},
 \code{profile}, and \code{detail}.
-\item \code{acp_auth_start()} returns an \code{"acpr_auth_session"} object containing
-\code{url}, \code{user_code}, \code{flow}, \code{needs_code_paste}, \code{agent}, \code{profile}, and
-the supervised \code{processx} handle \code{proc}.
+\item \code{acp_auth_start()} returns an \link{AcpAuthSession} R6 object with fields \code{url},
+\code{user_code}, \code{flow}, \code{needs_code_paste}, \code{agent}, \code{profile}, and methods
+\verb{$poll()}, \verb{$submit()}, and \verb{$cancel()}.
 \item \code{acp_auth_poll()} and \code{acp_auth_submit()} return a list with \code{status}
-(\code{"pending"}, \code{"authenticated"}, or \code{"failed"}) and \code{message}.
+(\code{"pending"}, \code{"authenticated"}, \code{"cancelled"}, or \code{"failed"}) and
+\code{message}.
 \item \code{acp_auth_cancel()} and \code{acp_auth_logout()} return \code{TRUE}/\code{FALSE}
 invisibly.
 }

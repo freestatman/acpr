@@ -19,6 +19,7 @@ Imports:
     jsonlite,
     lifecycle,
     processx,
+    R6,
     rlang
 Suggests:
     coro,
