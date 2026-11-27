@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 
 const ACPX_RUNTIME_PATH = process.env.ACPR_ACPX_RUNTIME;
 const CONTROL_TOKEN = process.env.ACPR_BRIDGE_TOKEN || crypto.randomBytes(24).toString("hex");
+delete process.env.ACPR_BRIDGE_TOKEN;
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.ACPR_BRIDGE_PORT || 0);
 
@@ -27,6 +28,9 @@ class MemorySessionStore {
   }
   async save(record) {
     this.map.set(record.acpxRecordId, structuredClone(record));
+  }
+  delete(id) {
+    this.map.delete(id);
   }
 }
 
@@ -118,12 +122,18 @@ const conversationsById = new Map();
 /** @type {Map<string, any>} */
 const conversationsByToken = new Map();
 
+function agentCommandForPlatform(command) {
+  return process.platform === "win32" && typeof command === "string"
+    ? command.trim().split(/\s+/u)
+    : command;
+}
+
 function createConversationRuntime(cfg) {
   const overrides = {};
   let agentName = cfg.agent;
   if (cfg.agentCommand) {
     agentName = cfg.agent ? `acpr-${cfg.agent}` : "acpr-custom";
-    overrides[agentName] = cfg.agentCommand;
+    overrides[agentName] = agentCommandForPlatform(cfg.agentCommand);
   }
   const agentRegistry = createAgentRegistry({ overrides });
   const sessionStore = new MemorySessionStore();
@@ -145,7 +155,7 @@ function createConversationRuntime(cfg) {
 
   const runtime = createAcpRuntime(runtimeOpts);
 
-  return { runtime, agentName };
+  return { runtime, agentName, sessionStore };
 }
 
 async function closeConversation(conv) {
@@ -159,9 +169,9 @@ async function closeConversation(conv) {
       // best effort cleanup
     }
   }
-  if (conv.cwdIsTemp && conv.cwd && fs.existsSync(conv.cwd)) {
+  if (conv.cfg.cwdIsTemp) {
     try {
-      fs.rmSync(conv.cwd, { recursive: true, force: true });
+      fs.rmSync(conv.cfg.cwd, { recursive: true, force: true });
     } catch {
       // best effort cleanup
     }
@@ -170,9 +180,23 @@ async function closeConversation(conv) {
 
 async function closeSession(conv, session, reason) {
   try {
-    await conv.runtime.close({ handle: session.handle, reason, discardPersistentState: true });
+    await conv.runtime.close({
+      handle: session.handle,
+      reason,
+      discardPersistentState: !session.borrowed
+    });
   } catch {
     // best effort cleanup
+  } finally {
+    conv.sessionStore.delete(session.handle.acpxRecordId ?? session.handle.sessionKey);
+  }
+}
+
+async function retainSession(conv, session) {
+  if (!conv.session && conversationsById.has(conv.id)) {
+    conv.session = session;
+  } else {
+    await closeSession(conv, session, "session-not-retained");
   }
 }
 
@@ -198,99 +222,95 @@ async function handleCreateConversation(req, res) {
     timeoutMs: body.timeoutMs ? Number(body.timeoutMs) : null
   };
 
-  const { runtime, agentName } = createConversationRuntime(cfg);
-
   const conv = {
     id,
     token,
     cfg,
-    agentName,
-    runtime,
+    ...createConversationRuntime(cfg),
     session: null,
     sessionCounter: 0
   };
-
-  if (cfg.reasoningEffort) {
-    try {
-      conv.session = await startConversationSession(conv, cfg.systemPrompt || "", cfg.model);
-    } catch (err) {
-      await closeConversation(conv);
-      sendConversationError(res, err);
-      return;
-    }
-  }
 
   conversationsById.set(id, conv);
   conversationsByToken.set(token, conv);
   sendJson(res, 200, { id, token });
 }
 
-function sendConversationError(res, err) {
-  const unsupported = err.code === "ACP_BACKEND_UNSUPPORTED_CONTROL";
-  sendJson(res, unsupported ? 400 : 500, {
-    error: {
-      message: err.message || String(err),
-      type: unsupported ? "acpr_error_unsupported" : "acpr_error_agent"
+function conversationError(err) {
+  const unsupported = err.code === "ACP_BACKEND_UNSUPPORTED_CONTROL" ||
+    err.code === "ACP_MODEL_UNSUPPORTED" || err.acp?.code === -32601 || err.acp?.code === -32602;
+  return {
+    message: err.message || String(err),
+    type: unsupported ? "acpr_error_unsupported" : "acpr_error_agent"
+  };
+}
+
+function completionUsage(usage) {
+  if (!usage) return undefined;
+  const { inputTokens, outputTokens, totalTokens, cachedReadTokens } = usage;
+  return {
+    prompt_tokens: inputTokens,
+    completion_tokens: outputTokens,
+    total_tokens: totalTokens ?? (inputTokens != null && outputTokens != null
+      ? inputTokens + outputTokens : undefined),
+    prompt_tokens_details: cachedReadTokens != null && cachedReadTokens <= inputTokens
+      ? { cached_tokens: cachedReadTokens } : undefined
+  };
+}
+
+async function configureSession(conv, session, model) {
+  if (model === session.selection) return;
+  session.selection = undefined;
+  const { handle } = session;
+  if (model) await conv.runtime.setModel({ handle, model });
+  if (conv.cfg.reasoningEffort) {
+    const key = "reasoning_effort";
+    const capabilities = await conv.runtime.getCapabilities({ handle });
+    if (!capabilities.configOptionKeys?.includes(key)) {
+      throw Object.assign(new Error("This ACP session does not advertise the reasoning_effort configuration option."), {
+        code: "ACP_BACKEND_UNSUPPORTED_CONTROL"
+      });
     }
-  });
-}
-
-async function selectConversationModel(conv, session, model) {
-  if (!model || model === session.model) return;
-  if (!conv.runtime.setModel) {
-    throw Object.assign(new Error("This ACP runtime does not support model selection."), {
-      code: "ACP_BACKEND_UNSUPPORTED_CONTROL"
-    });
+    await conv.runtime.setConfigOption({ handle, key, value: conv.cfg.reasoningEffort });
   }
-  await conv.runtime.setModel({ handle: session.handle, model });
-  session.model = model;
+  session.selection = model;
 }
 
-async function startConversationSession(conv, systemPrompt, model) {
+async function startConversationSession(conv, systemPrompt) {
   conv.sessionCounter += 1;
+  const resumeSessionId = conv.cfg.resumeSessionId || undefined;
+  conv.cfg.resumeSessionId = null;
   const ensureInput = {
     sessionKey: `acpr-${conv.id}-${conv.sessionCounter}`,
     agent: conv.agentName,
     mode: "persistent",
-    cwd: conv.cfg.cwd
+    cwd: conv.cfg.cwd,
+    resumeSessionId
   };
-  if (conv.sessionCounter === 1 && conv.cfg.resumeSessionId) {
-    ensureInput.resumeSessionId = conv.cfg.resumeSessionId;
-  }
   if (conv.agentName === "claude" && systemPrompt) {
     ensureInput.sessionOptions = {
       systemPrompt: { mode: "replace", text: systemPrompt }
     };
   }
 
-  const handle = await conv.runtime.ensureSession(ensureInput);
-  const session = { handle, model: null, turnHashes: null, systemPrompt };
   try {
-    await selectConversationModel(conv, session, model);
-    if (conv.cfg.reasoningEffort) {
-      const key = "reasoning_effort";
-      const capabilities = await conv.runtime.getCapabilities?.({ handle });
-      if (!conv.runtime.setConfigOption || !capabilities?.configOptionKeys?.includes(key)) {
-        throw Object.assign(new Error("This ACP session does not advertise the reasoning_effort configuration option."), {
-          code: "ACP_BACKEND_UNSUPPORTED_CONTROL"
-        });
-      }
-      await conv.runtime.setConfigOption({ handle, key, value: conv.cfg.reasoningEffort });
-    }
+    const handle = await conv.runtime.ensureSession(ensureInput);
+    return { handle, borrowed: Boolean(resumeSessionId), turnHashes: null, systemPrompt };
   } catch (err) {
-    await closeSession(conv, session, "session-configuration-failed");
+    if (resumeSessionId) conv.cfg.resumeSessionId = resumeSessionId;
     throw err;
   }
-  return session;
 }
 
 async function handleChatCompletions(req, res, conv) {
   const body = await readJsonBody(req);
 
-  if (Array.isArray(body.tools) && body.tools.length > 0) {
+  const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+  if ((Array.isArray(body.tools) && body.tools.length > 0) ||
+      rawMessages.some((m) => m?.role === "tool" || m?.tool_calls?.length > 0)) {
     sendJson(res, 400, {
       error: {
-        message: "Tool calling (register_tool()) is not yet supported by acpr.",
+        message: "ACP chats cannot forward R tool calls or results.",
         type: "acpr_error_unsupported",
         code: "acpr_unsupported_tools"
       }
@@ -309,7 +329,6 @@ async function handleChatCompletions(req, res, conv) {
     return;
   }
 
-  const rawMessages = Array.isArray(body.messages) ? body.messages : [];
   if (rawMessages.some((message) => {
     const content = message?.content;
     if (content == null || typeof content === "string") return false;
@@ -364,12 +383,14 @@ async function handleChatCompletions(req, res, conv) {
     priorHashes.length === session.turnHashes.length &&
     priorHashes.every((h, idx) => h === session.turnHashes[idx]);
 
-  const requestedModel = body.model && body.model !== conv.cfg.agent ? body.model : conv.cfg.model;
+  const requestedModel = body.model && (conv.cfg.model || body.model !== conv.cfg.agent)
+    ? body.model : conv.cfg.model;
   let promptText = latestUser.text;
+  let statusBefore;
 
   try {
     if (!isPrefixMatch) {
-      if (session && (session.turnHashes !== null || session.systemPrompt !== systemPrompt)) {
+      if (session && session.turnHashes !== null) {
         await closeSession(conv, session, "history-diverged");
         session = null;
       }
@@ -379,21 +400,24 @@ async function handleChatCompletions(req, res, conv) {
         latestUser.text
       );
     }
-    if (session) {
-      await selectConversationModel(conv, session, requestedModel);
-    } else {
-      session = await startConversationSession(conv, systemPrompt, requestedModel);
-    }
+    session ??= await startConversationSession(conv, systemPrompt);
+    await configureSession(conv, session, requestedModel);
+    statusBefore = await conv.runtime.getStatus({ handle: session.handle });
   } catch (err) {
-    if (session) await closeSession(conv, session, "session-configuration-failed");
-    sendConversationError(res, err);
+    if (session?.borrowed) {
+      await retainSession(conv, session);
+    } else if (session) {
+      await closeSession(conv, session, "session-configuration-failed");
+    }
+    const error = conversationError(err);
+    sendJson(res, error.type === "acpr_error_unsupported" ? 400 : 500, { error });
     return;
   }
 
   const stream = Boolean(body.stream);
   const completionId = `chatcmpl-${crypto.randomUUID()}`;
   const created = Math.floor(Date.now() / 1000);
-  const modelName = session.model || conv.cfg.agent;
+  const modelName = statusBefore.models?.currentModelId || requestedModel || conv.cfg.agent;
 
   let assistantText = "";
   let thinkingText = "";
@@ -407,12 +431,13 @@ async function handleChatCompletions(req, res, conv) {
     });
   }
 
-  const writeSseDelta = (delta, finishReason = null) => {
+  const writeSseDelta = (delta, finishReason = null, usage) => {
     const chunk = {
       id: completionId,
       object: "chat.completion.chunk",
       created,
       model: modelName,
+      usage,
       choices: [
         {
           index: 0,
@@ -465,26 +490,28 @@ async function handleChatCompletions(req, res, conv) {
           writeSseDelta(delta);
         }
       } else if (ev.type === "error") {
-        throw new Error(ev.message || "ACP turn failed");
+        throw Object.assign(new Error(ev.message || "ACP turn failed"), { code: ev.code });
       }
     }
 
+    const statusAfter = await conv.runtime.getStatus({ handle: session.handle });
+    const before = statusBefore.usage?.perRequest ?? {};
+    const after = statusAfter.usage?.perRequest ?? {};
+    const usageKey = Object.keys(after).find((key) => !Object.hasOwn(before, key));
+    const usage = completionUsage(usageKey === undefined ? undefined : after[usageKey]);
+    session.systemPrompt = systemPrompt;
     session.turnHashes = [
       ...priorHashes,
       hashMessage("user", latestUser.text),
       hashMessage("assistant", assistantText)
     ];
-    if (!conv.session && conversationsById.has(conv.id)) {
-      conv.session = session;
-    } else {
-      await closeSession(conv, session, "session-not-retained");
-    }
+    await retainSession(conv, session);
 
     if (stream) {
       if (firstChunk) {
         writeSseDelta({ role: "assistant", content: "" });
       }
-      writeSseDelta({}, "stop");
+      writeSseDelta({}, "stop", usage);
       res.write("data: [DONE]\n\n");
       res.end();
     } else {
@@ -500,6 +527,7 @@ async function handleChatCompletions(req, res, conv) {
         object: "chat.completion",
         created,
         model: modelName,
+        usage,
         choices: [
           {
             index: 0,
@@ -512,18 +540,13 @@ async function handleChatCompletions(req, res, conv) {
   } catch (err) {
     if (conv.session === session) conv.session = null;
     await closeSession(conv, session, "turn-failed");
+    const error = conversationError(err);
     if (stream) {
-      res.write(
-        `data: ${JSON.stringify({
-          error: { message: err.message || String(err), type: "acpr_error_agent" }
-        })}\n\n`
-      );
+      res.write(`data: ${JSON.stringify({ error })}\n\n`);
       res.write("data: [DONE]\n\n");
       res.end();
     } else {
-      sendJson(res, 500, {
-        error: { message: err.message || String(err), type: "acpr_error_agent" }
-      });
+      sendJson(res, error.type === "acpr_error_unsupported" ? 400 : 500, { error });
     }
   }
 }
@@ -548,7 +571,7 @@ async function handleModels(res, url) {
   try {
     const command = agentCommand ? JSON.parse(agentCommand) : createAgentRegistry().resolve(agent);
     const inspectOpts = {
-      agentCommand: command,
+      agentCommand: agentCommandForPlatform(command),
       cwd,
       timeoutMs: 30000
     };

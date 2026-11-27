@@ -26,7 +26,9 @@ acp_chat_close(chat)
 \item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
 \code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
 command (via \code{I("...")}) or character vector command argv (via
-\code{I(c("node", ...))}). \code{"agy"} is accepted as an alias for \code{"antigravity"}.}
+\code{I(c("node", ...))}). On Windows, use argv for arguments containing
+spaces. A simple scalar command is split on whitespace.
+\code{"agy"} is accepted as an alias for \code{"antigravity"}.}
 
 \item{system_prompt}{Optional system prompt string.}
 
@@ -41,11 +43,12 @@ temporary directory scoped to this chat.}
 \code{"approve-reads"}, or \code{"approve-all"}.}
 
 \item{profile}{Optional path to an isolated per-user credential profile
-directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}). When \code{NULL}, uses the
-host user's default CLI login.}
+directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}). Requires a named agent.
+When \code{NULL}, uses the host user's default CLI login.}
 
 \item{resume}{Optional existing ACP session ID to resume on the agent side
-(\code{resumeSessionId}).}
+(\code{resumeSessionId}). The session is opened on the first turn and released
+locally when ACPR retires the handle.}
 
 \item{show_activity}{If \code{TRUE}, include short status lines for the agent's
 own tool calls in the assistant stream. Defaults to \code{FALSE}.}
@@ -56,8 +59,9 @@ own tool calls in the assistant stream. Defaults to \code{FALSE}.}
 (uses \code{ellmer}'s default \code{"none"}/\code{"output"} behaviour).}
 
 \item{params}{Optional \code{\link[ellmer:params]{ellmer::params()}}. Set \code{reasoning_effort} when the
-agent advertises that configuration option. Unsupported parameters raise
-an \code{acpr_error_unsupported} condition.}
+agent advertises that configuration option. Other parameters raise
+\code{acpr_error_unsupported}. The bridge checks adapter support when sending
+a turn.}
 
 \item{chat}{An \code{ellmer::Chat} created by \code{chat_acp()}.}
 }
@@ -81,8 +85,10 @@ working directory, client filesystem and terminal callbacks off, and
 \code{permissions = "deny-all"}. Opt in to project access explicitly with \code{cwd}
 and \code{permissions}.
 
-Chat methods raise \code{acpr_error_unsupported} for R tools, native structured
-output, and image or document attachments. Parallel calls report rejected
-requests through ellmer's HTTP error handling. For schema-guided extraction
-from text, use \code{\link[=acp_structured]{acp_structured()}}.
+Chat methods raise \code{acpr_error_unsupported} for R tools, imported tool
+history, native structured output, and image or document attachments.
+Ellmer reports HTTP rejections for requests sent to the bridge and rejects
+batch operations through its provider capability check. Each concurrent
+request can start an adapter process. For schema-guided extraction from text,
+use \code{\link[=acp_structured]{acp_structured()}}.
 }

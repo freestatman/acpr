@@ -6,7 +6,7 @@
 #' @inheritParams chat_acp
 #' @param cwd Optional working directory for inspection. Defaults to `"."`.
 #' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]).
+#'   directory (for example from [acp_profile_dir()]). Requires a named agent.
 #'
 #' @return A `data.frame` with columns `id` and `name`.
 #' @export
@@ -23,7 +23,7 @@ models_acp <- function(agent = "claude", cwd = ".", profile = NULL) {
   if (!is.null(resolved$argv)) {
     query$agentCommand <- jsonlite::toJSON(acp_wire_command(resolved$argv), auto_unbox = TRUE)
   }
-  overlay <- acp_profile_env(resolved$name, profile)
+  overlay <- acp_bridge_profile_env(resolved$name, profile)
   if (length(overlay) > 0L) {
     query$agentEnv <- jsonlite::toJSON(as.list(overlay), auto_unbox = TRUE)
   }

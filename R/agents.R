@@ -79,3 +79,11 @@ acp_resolve_agent_command <- function(agent) {
 acp_wire_command <- function(command) {
   if (length(command) > 1L) as.list(unname(command)) else unname(command)
 }
+
+acp_bridge_profile_env <- function(agent, profile) {
+  if (identical(agent, "custom") && !is.null(profile)) {
+    acpr_abort("An isolated {.arg profile} requires a named agent. Custom adapter commands have no known credential location.",
+               class = "acpr_error_unsupported")
+  }
+  acp_profile_env(agent, profile)
+}

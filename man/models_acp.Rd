@@ -10,12 +10,14 @@ models_acp(agent = "claude", cwd = ".", profile = NULL)
 \item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
 \code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
 command (via \code{I("...")}) or character vector command argv (via
-\code{I(c("node", ...))}). \code{"agy"} is accepted as an alias for \code{"antigravity"}.}
+\code{I(c("node", ...))}). On Windows, use argv for arguments containing
+spaces. A simple scalar command is split on whitespace.
+\code{"agy"} is accepted as an alias for \code{"antigravity"}.}
 
 \item{cwd}{Optional working directory for inspection. Defaults to \code{"."}.}
 
 \item{profile}{Optional path to an isolated per-user credential profile
-directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}).}
+directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}). Requires a named agent.}
 }
 \value{
 A \code{data.frame} with columns \code{id} and \code{name}.

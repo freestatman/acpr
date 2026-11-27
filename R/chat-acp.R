@@ -11,15 +11,19 @@
 #' `permissions = "deny-all"`. Opt in to project access explicitly with `cwd`
 #' and `permissions`.
 #'
-#' Chat methods raise `acpr_error_unsupported` for R tools, native structured
-#' output, and image or document attachments. Parallel calls report rejected
-#' requests through ellmer's HTTP error handling. For schema-guided extraction
-#' from text, use [acp_structured()].
+#' Chat methods raise `acpr_error_unsupported` for R tools, imported tool
+#' history, native structured output, and image or document attachments.
+#' Ellmer reports HTTP rejections for requests sent to the bridge and rejects
+#' batch operations through its provider capability check. Each concurrent
+#' request can start an adapter process. For schema-guided extraction from text,
+#' use [acp_structured()].
 #'
 #' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`,
 #'   `"gemini"`, `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw
 #'   command (via `I("...")`) or character vector command argv (via
-#'   `I(c("node", ...))`). `"agy"` is accepted as an alias for `"antigravity"`.
+#'   `I(c("node", ...))`). On Windows, use argv for arguments containing
+#'   spaces. A simple scalar command is split on whitespace.
+#'   `"agy"` is accepted as an alias for `"antigravity"`.
 #' @param system_prompt Optional system prompt string.
 #' @param model Optional model identifier advertised by the agent.
 #' @param ... Must be empty; reserved for future extensions.
@@ -28,18 +32,20 @@
 #' @param permissions Permission policy passed to `acpx`: `"deny-all"` (default),
 #'   `"approve-reads"`, or `"approve-all"`.
 #' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]). When `NULL`, uses the
-#'   host user's default CLI login.
+#'   directory (for example from [acp_profile_dir()]). Requires a named agent.
+#'   When `NULL`, uses the host user's default CLI login.
 #' @param resume Optional existing ACP session ID to resume on the agent side
-#'   (`resumeSessionId`).
+#'   (`resumeSessionId`). The session is opened on the first turn and released
+#'   locally when ACPR retires the handle.
 #' @param show_activity If `TRUE`, include short status lines for the agent's
 #'   own tool calls in the assistant stream. Defaults to `FALSE`.
 #' @param timeout Optional per-turn timeout in seconds.
 #' @param echo Passed to [ellmer::chat_openai_compatible()]. Defaults to `NULL`
 #'   (uses `ellmer`'s default `"none"`/`"output"` behaviour).
 #' @param params Optional [ellmer::params()]. Set `reasoning_effort` when the
-#'   agent advertises that configuration option. Unsupported parameters raise
-#'   an `acpr_error_unsupported` condition.
+#'   agent advertises that configuration option. Other parameters raise
+#'   `acpr_error_unsupported`. The bridge checks adapter support when sending
+#'   a turn.
 #' @param chat An `ellmer::Chat` created by `chat_acp()`.
 #'
 #' @return
@@ -92,7 +98,7 @@ chat_acp <- function(agent = "claude",
     acpr_abort("{.arg resume} must be `NULL` or a non-empty character scalar.", class = "acpr_error_usage")
   }
 
-  agent_env <- acp_profile_env(agent_name, profile)
+  agent_env <- acp_bridge_profile_env(agent_name, profile)
   if (is.null(profile)) {
     acp_warn_if_deployed()
   }
@@ -196,6 +202,10 @@ AcpChat <- R6::R6Class(
 acp_check_chat_contents <- function(turns) {
   for (turn in turns) {
     for (content in turn@contents) {
+      if (inherits(content, c("ellmer::ContentToolRequest", "ellmer::ContentToolResult"))) {
+        acpr_abort("ACP chats cannot forward R tool calls or results.",
+                   class = "acpr_error_unsupported")
+      }
       if (inherits(content, c("ellmer::ContentImage", "ellmer::ContentPDF", "ellmer::ContentDocument",
                               "ellmer::ContentUploaded"))) {
         acpr_abort("ACP chats cannot forward images, PDFs, or other documents. Supply text instead.",

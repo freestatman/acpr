@@ -122,8 +122,8 @@ flowchart TD
 | Images / PDFs | Classed error unless the agent advertises image content | Phase 3 |
 | `get_tokens()` | Filled when the adapter reports usage | |
 | `get_cost()` | `NA`: subscription, not metered | |
-| `parallel_chat()` | Works; warn above N concurrent agents (each is a process) | |
-| `batch_chat()` | Classed error | |
+| `parallel_chat()` | Supported. Each concurrent request can start an adapter process. | Automatic process-count warning after v0.1.0 |
+| `batch_chat()` | Ellmer rejects batch requests through its provider capability check. | |
 
 ### 5.4 Tool bridge (Phase 4, needs a spike)
 

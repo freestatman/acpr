@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 import readline from "node:readline";
+import { appendFileSync } from "node:fs";
+
+if (process.argv.includes("--check-bridge-env") && "ACPR_BRIDGE_TOKEN" in process.env) {
+  throw new Error("Bridge control credentials reached the fake adapter");
+}
 
 const mode = process.env.FAKE_AGENT_MODE || "echo";
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -10,6 +15,9 @@ function send(obj) {
 
 let sessionCounter = 0;
 const sessions = new Map();
+const canResume = process.argv.includes("--resume");
+const closeLog = process.argv[process.argv.indexOf("--resume") + 1];
+const largeModel = process.argv.includes("--alias") ? "fake-large[preview]" : "fake-large";
 
 function effortOption(value) {
   return {
@@ -40,7 +48,7 @@ rl.on("line", (line) => {
       id,
       result: {
         protocolVersion: params?.protocolVersion ?? 1,
-        agentCapabilities: { loadSession: false },
+        agentCapabilities: { loadSession: canResume, sessionCapabilities: canResume ? { close: {} } : undefined },
         agentInfo: { name: "acpr-fake-agent", version: "0.1.0" },
         authMethods: []
       }
@@ -48,9 +56,9 @@ rl.on("line", (line) => {
     return;
   }
 
-  if (method === "session/new") {
-    sessionCounter += 1;
-    const sessionId = `fake-session-${sessionCounter}`;
+  if (method === "session/new" || (method === "session/load" && canResume)) {
+    const sessionId = method === "session/load" ? params.sessionId : `fake-session-${++sessionCounter}`;
+    if (method === "session/load") appendFileSync(closeLog, `load ${sessionId}\n`);
     sessions.set(sessionId, { model: "fake-fast", effort: "low" });
     send({
       jsonrpc: "2.0",
@@ -61,7 +69,7 @@ rl.on("line", (line) => {
           currentModelId: "fake-fast",
           availableModels: [
             { modelId: "fake-fast", name: "Fast" },
-            { modelId: "fake-large", name: "Large" }
+            { modelId: largeModel, name: "Large" }
           ]
         } : undefined,
         configOptions: process.argv.includes("--effort") ? [effortOption("low")] : undefined
@@ -71,7 +79,16 @@ rl.on("line", (line) => {
   }
 
   if (method === "session/set_model" && process.argv.includes("--models")) {
-    sessions.get(params.sessionId).model = params.modelId;
+    const session = sessions.get(params.sessionId);
+    session.model = params.modelId;
+    session.effort = "low";
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+
+  if (method === "session/close" && canResume) {
+    appendFileSync(closeLog, `close ${params.sessionId}\n`);
+    sessions.delete(params.sessionId);
     send({ jsonrpc: "2.0", id, result: {} });
     return;
   }
@@ -92,6 +109,7 @@ rl.on("line", (line) => {
       .join("\n");
     const session = sessions.get(sessionId);
     const settings = [];
+    if (sessionId === "borrowed-session") settings.push("resumed");
     if (process.argv.includes("--models")) settings.push(session.model);
     if (process.argv.includes("--effort")) settings.push(session.effort);
     const prefix = settings.length ? `Echo (${settings.join(", ")}):` : "Echo:";
@@ -129,10 +147,19 @@ rl.on("line", (line) => {
       }
     });
 
+    const usage = { inputTokens: 11, outputTokens: 7, totalTokens: 18, cachedReadTokens: 3 };
+    if (process.argv.includes("--usage") && promptText === "usage update") {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId, update: { sessionUpdate: "usage_update", used: 18, size: 1000, _meta: { usage } } }
+      });
+    }
     send({
       jsonrpc: "2.0",
       id,
-      result: { stopReason: "end_turn" }
+      result: { stopReason: "end_turn", usage: process.argv.includes("--usage") && promptText === "final usage"
+        ? usage : undefined }
     });
     return;
   }
