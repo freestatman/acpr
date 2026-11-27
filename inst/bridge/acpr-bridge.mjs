@@ -165,7 +165,7 @@ async function closeConversation(conv) {
     active.response.off("close", onClose);
   }
   if (conv.session && !conv.activeTurn) {
-    await retireSession(conv, conv.session, "conversation-closed");
+    await closeSession(conv, conv.session, "conversation-closed");
   }
   if (conv.runtime && typeof conv.runtime.shutdown === "function") {
     try {
@@ -179,18 +179,25 @@ async function closeConversation(conv) {
   conversationsById.delete(conv.id);
 }
 
-async function retireSession(conv, session, reason, survivor) {
+async function closeSession(conv, session, reason, survivor) {
   const backendId = session.handle.backendSessionId;
   try {
     await conv.runtime.close({
       handle: session.handle,
       reason,
-      discardPersistentState: reason !== "session-lost" &&
+      discardPersistentState: reason !== "session-lost" && reason !== "stale-model-connection" &&
         (!backendId || backendId !== survivor?.handle.backendSessionId)
     });
   } catch {
     // best effort cleanup
   }
+}
+
+function isStaleModelConnection(error) {
+  const reply = error.cause;
+  return error.message.startsWith("Failed session/set_config_option ") && reply?.code === -32603 &&
+    (reply.message === "Internal error: The Claude Agent session has ended. Please start a new session." ||
+      (reply.message === "Internal error" && reply.data?.details === "Session not found"));
 }
 
 function confirmsSessionLoss(error, backendId) {
@@ -201,8 +208,6 @@ function confirmsSessionLoss(error, backendId) {
   }
 
   if (![-32001, -32002].includes(reply.code) || typeof reply.message !== "string") return false;
-  if (backendId && reply.code === -32002 && reply.data?.uri === backendId &&
-      reply.message === `Resource not found: ${backendId}`) return true;
   const message = reply.message.trim().replace(/[.!]$/, "");
   if (/^(session not found|unknown session)$/i.test(message)) return true;
   const namedSession = /^(?:session (.+?) not found|unknown session (.+?))$/i.exec(message);
@@ -357,13 +362,20 @@ async function handleChatCompletions(body, res, conv) {
         handle: await conv.runtime.ensureSession(ensureInput),
         hashes: priorHashes,
         needsSeed: true,
-        model: null,
         resumed: Boolean(ensureInput.resumeSessionId)
       };
+      const status = await conv.runtime.getStatus({ handle: session.handle });
+      session.model = status.models?.currentModelId;
+      session.defaultModel = session.resumed && committed?.resumed &&
+        session.handle.backendSessionId === committed.handle.backendSessionId
+        ? committed.defaultModel
+        : session.model;
       if (!committed) conv.session = session;
     }
 
-    const requestedModel = body.model && body.model !== conv.cfg.agent ? body.model : conv.cfg.model;
+    const requestedModel = body.model && body.model !== conv.cfg.agent
+      ? body.model
+      : conv.cfg.model ?? session.defaultModel;
     if (requestedModel && requestedModel !== session.model) {
       await conv.runtime.setModel({
         handle: session.handle,
@@ -473,7 +485,7 @@ async function handleChatCompletions(body, res, conv) {
     ];
 
     if (session !== conv.session) {
-      await retireSession(conv, committed, "history-diverged", session);
+      await closeSession(conv, committed, "history-diverged", session);
       conv.session = session;
     }
 
@@ -508,13 +520,13 @@ async function handleChatCompletions(body, res, conv) {
     }
   } catch (err) {
     const setupError = (await promptStarted) ?? err;
-    const lostSession = session && !session.resumed &&
-      confirmsSessionLoss(setupError, session.handle.backendSessionId);
-    if (lostSession) {
-      await retireSession(conv, session, "session-lost");
+    if (session && isStaleModelConnection(setupError)) {
+      await closeSession(conv, session, "stale-model-connection");
+    } else if (session && !session.resumed && confirmsSessionLoss(setupError, session.handle.backendSessionId)) {
+      await closeSession(conv, session, "session-lost");
       if (conv.session === session) conv.session = null;
     } else if (session !== conv.session) {
-      await retireSession(conv, session, "replacement-failed", conv.session);
+      await closeSession(conv, session, "replacement-failed", conv.session);
     }
     if (res.destroyed) return;
     const error = session?.resumed && session.hashes.length === 0

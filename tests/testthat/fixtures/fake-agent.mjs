@@ -5,7 +5,14 @@ import path from "node:path";
 import readline from "node:readline";
 
 const mode = process.env.FAKE_AGENT_MODE || "echo";
-const reportsSession = ["session", "local-session", "missing-session", "shared-session", "ambiguous-session", "other-resource"].includes(mode);
+const configModel = mode === "ended-session" || mode === "evicted-session";
+const reportsSession = configModel || [
+  "session", "local-session", "missing-session", "shared-session", "ambiguous-session", "gated-model"
+].includes(mode);
+const canCloseSession = configModel || mode === "shared-session";
+const models = ["default", "model-a", "model-b"];
+if (process.env.ACPR_BRIDGE_TOKEN) models.push("control-token-present");
+const initialModel = mode === "gated-model" ? "model-a" : "default";
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 function send(obj) {
@@ -20,6 +27,13 @@ const failNextLoad = path.join(process.cwd(), "fail-next-load");
 const closedSession = path.join(process.cwd(), "closed-session");
 let invalidSessionId;
 const gatedSetup = mode === "gated-new" || mode === "gated-model";
+
+function modelOptions(currentValue) {
+  return [{
+    id: "model", name: "Model", category: "model", type: "select", currentValue,
+    options: models.map(value => ({ value, name: value }))
+  }];
+}
 
 if (mode === "missing-session" || mode === "local-session") {
   appendFileSync(path.join(process.cwd(), "agent-starts"), "started\n");
@@ -93,7 +107,7 @@ rl.on("line", (line) => {
         protocolVersion: params?.protocolVersion ?? 1,
         agentCapabilities: {
           loadSession: reportsSession && mode !== "local-session",
-          ...(mode === "shared-session" && { sessionCapabilities: { close: {} } })
+          ...(canCloseSession && { sessionCapabilities: { close: {} } })
         },
         agentInfo: { name: "acpr-fake-agent", version: "0.1.0" },
         authMethods: []
@@ -104,32 +118,33 @@ rl.on("line", (line) => {
 
   if (method === "session/new" || method === "session/load") {
     if (method === "session/load" && existsSync(failNextLoad)) {
-      const error = mode === "missing-session" || mode === "other-resource"
-        ? {
-            code: -32002, message: `Resource not found: ${params.sessionId}`,
-            data: { uri: mode === "other-resource" ? "different-session" : params.sessionId }
-          }
-        : mode === "ambiguous-session"
-          ? { code: -32002, message: "SDK query closed before initialization reply" }
-          : { code: -32000, message: "Simulated failure while reloading" };
+      let error = { code: -32000, message: "Simulated failure while reloading" };
+      if (mode === "missing-session") {
+        error = { code: -32002, message: `Session "${params.sessionId}" not found` };
+      } else if (mode === "ambiguous-session") {
+        error = {
+          code: -32002, message: `Resource not found: ${params.sessionId}`,
+          data: { uri: params.sessionId }
+        };
+      }
       if (mode !== "missing-session") unlinkSync(failNextLoad);
       send({ jsonrpc: "2.0", id, error });
       return;
     }
     const sessionId = method === "session/load" ? params.sessionId : randomUUID();
     sessionPrompts.set(sessionId, params._meta?.systemPrompt ?? null);
-    const models = ["default", "model-a", "model-b"];
-    if (process.env.ACPR_BRIDGE_TOKEN) models.push("control-token-present");
-    sessionModels.set(sessionId, "default");
+    sessionModels.set(sessionId, initialModel);
     const finishSetup = () => send({
       jsonrpc: "2.0",
       id,
       result: {
         sessionId,
-        models: {
-          currentModelId: "default",
-          availableModels: models.map(modelId => ({ modelId, name: modelId }))
-        }
+        ...(configModel ? { configOptions: modelOptions(initialModel) } : {
+          models: {
+            currentModelId: initialModel,
+            availableModels: models.map(modelId => ({ modelId, name: modelId }))
+          }
+        })
       }
     });
     if (mode === "gated-new") {
@@ -141,9 +156,22 @@ rl.on("line", (line) => {
     return;
   }
 
-  if (method === "session/close" && mode === "shared-session") {
+  if (method === "session/close" && canCloseSession) {
     writeFileSync(closedSession, params.sessionId);
     send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+
+  if (method === "session/set_config_option" && configModel) {
+    if (params.sessionId === invalidSessionId) {
+      const error = mode === "ended-session"
+        ? { code: -32603, message: "Internal error: The Claude Agent session has ended. Please start a new session." }
+        : { code: -32603, message: "Internal error", data: { details: "Session not found" } };
+      send({ jsonrpc: "2.0", id, error });
+      return;
+    }
+    sessionModels.set(params.sessionId, params.value);
+    send({ jsonrpc: "2.0", id, result: { configOptions: modelOptions(params.value) } });
     return;
   }
 

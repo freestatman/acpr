@@ -218,6 +218,13 @@ test("the agent uses the configured and selected models on fresh sessions", asyn
   ], "model-b");
   assert.notEqual(fork.sessionId, next.sessionId);
   assert.equal(fork.model, "model-b");
+
+  const restored = await sessionReply(chat, [
+    message("developer", "New instructions"), ...history, next.assistant, message("user", "More"),
+    fork.assistant, message("user", "Use the configured model")
+  ]);
+  assert.equal(restored.sessionId, fork.sessionId);
+  assert.equal(restored.model, "model-a");
 });
 
 test("model rejection returns a typed error and preserves the warm session", async (t) => {
@@ -339,8 +346,8 @@ async function agentStarts(chat) {
 for (const [mode, reason, model] of [
   ["local-session", /agent does not support session\/resume or session\/load/],
   ["local-session", /agent does not support session\/resume or session\/load/, "model-b"],
-  ["missing-session", /Resource not found:/],
-  ["missing-session", /Resource not found:/, "model-b"]
+  ["missing-session", /Session ".+" not found/],
+  ["missing-session", /Session ".+" not found/, "model-b"]
 ]) {
   test(`a ${mode} chat reseeds after continuity fails during ${model ? "model selection" : "prompt setup"}`, async (t) => {
     const chat = await conversation(t, mode);
@@ -353,7 +360,7 @@ for (const [mode, reason, model] of [
     assert.equal(failed.status, 500);
     const { error } = await failed.json();
     assert.match(error.message, reason);
-    if (mode === "missing-session") assert.ok(error.message.includes(`Resource not found: ${start.sessionId}`));
+    if (mode === "missing-session") assert.ok(error.message.includes(`Session "${start.sessionId}" not found`));
     assert.equal(error.code, undefined);
 
     const retry = await sessionReply(chat, history, model);
@@ -373,7 +380,7 @@ test("closing a confirmed-lost local session does not reopen its adapter", async
 
   const failed = await chat.complete([first, start.assistant, message("user", "Continue")]);
   assert.equal(failed.status, 500);
-  assert.match((await failed.json()).error.message, /Resource not found:/);
+  assert.ok((await failed.json()).error.message.includes(`Session "${start.sessionId}" not found`));
   assert.equal((await chat.close()).deleted, true);
   assert.equal(await agentStarts(chat), 2);
 });
@@ -397,6 +404,32 @@ test("warm model selection reseeds after an explicit missing-session reply", asy
   assert.equal(await agentStarts(chat), 2);
 });
 
+for (const [mode, reason, stream, resumeSessionId] of [
+  ["ended-session", /The Claude Agent session has ended/, false],
+  ["evicted-session", /Session not found/, true, "existing-session"]
+]) {
+  test(`warm model selection reconnects after an ${mode} control reply`, async (t) => {
+    const chat = await conversation(t, mode, { resumeSessionId, model: "model-a" });
+    const first = message("user", "Invalidate native session");
+    const start = await sessionReply(chat, [first]);
+    assert.equal(start.model, "model-a");
+    const history = [first, start.assistant, message("user", "Continue")];
+    const failed = await chat.complete(history, stream, "model-b");
+    assert.equal(failed.status, 500);
+    const { error } = await failed.json();
+    assert.match(error.message, /Failed session\/set_config_option/);
+    assert.match(error.message, reason);
+    assert.equal(error.type, "acpr_error_agent");
+    assert.equal(error.code, undefined);
+
+    const retry = await sessionReply(chat, history, "model-b");
+    assert.equal(retry.sessionId, start.sessionId);
+    assert.equal(retry.model, "model-b");
+    assert.equal(retry.prompt, "Continue");
+    assert.equal(existsSync(path.join(chat.cwd, "closed-session")), false);
+  });
+}
+
 test("a definitive reload failure does not replace a borrowed session", async (t) => {
   const chat = await conversation(t, "missing-session", { resumeSessionId: "existing-session" });
   const first = message("user", "Disconnect after this turn");
@@ -408,7 +441,7 @@ test("a definitive reload failure does not replace a borrowed session", async (t
     const failed = await chat.complete(history, stream);
     assert.equal(failed.status, 500);
     const { error } = await failed.json();
-    assert.match(error.message, /Resource not found:/);
+    assert.ok(error.message.includes(`Session "${start.sessionId}" not found`));
     assert.equal(error.code, undefined);
   }
 });
@@ -417,14 +450,9 @@ for (const [mode, resumeSessionId, model] of [
   ["session", undefined, undefined], ["session", undefined, "model-b"],
   ["session", "existing-session", undefined],
   ["ambiguous-session", undefined, undefined], ["ambiguous-session", undefined, "model-b"],
-  ["other-resource", undefined, undefined]
+  ["ambiguous-session", "existing-session", undefined], ["ambiguous-session", "existing-session", "model-b"]
 ]) {
   const sessionType = resumeSessionId ? "borrowed" : "local";
-  const reason = {
-    session: /Simulated failure while reloading/,
-    "ambiguous-session": /SDK query closed before initialization reply/,
-    "other-resource": /Resource not found:/
-  }[mode];
   const operation = model ? "model selection" : "prompt setup";
   test(`a ${sessionType} session survives a ${mode} error during ${operation}`, async (t) => {
     const chat = await conversation(t, mode, { resumeSessionId });
@@ -435,7 +463,8 @@ for (const [mode, resumeSessionId, model] of [
     const failed = await chat.complete(history, false, model);
     assert.equal(failed.status, 500);
     const { error } = await failed.json();
-    assert.match(error.message, reason);
+    const reason = mode === "ambiguous-session" ? `Resource not found: ${start.sessionId}` : "Simulated failure while reloading";
+    assert.ok(error.message.includes(reason));
     assert.equal(error.type, "acpr_error_agent");
     assert.equal(error.code, undefined);
     const retry = await sessionReply(chat, history, model);
@@ -593,8 +622,16 @@ for (const [mode, model] of [["gated-new", undefined], ["gated-model", "model-b"
       await chat.release("release-setup");
     }
 
-    const { choices } = await json(await chat.complete([message("user", "Still connected")]));
-    assert.equal(choices[0].message.content, "Echo: Still connected");
+    const completion = await json(await chat.complete([message("user", "Still connected")]));
+    const answer = completion.choices[0].message.content;
+    if (model) {
+      const reply = JSON.parse(answer);
+      assert.equal(completion.model, "model-a");
+      assert.equal(reply.model, "model-a");
+      assert.equal(reply.prompt, "Still connected");
+    } else {
+      assert.equal(answer, "Echo: Still connected");
+    }
     assert.equal(existsSync(path.join(chat.cwd, "abandoned-prompt")), false);
   });
 }

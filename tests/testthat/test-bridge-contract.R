@@ -171,6 +171,7 @@ test_that("overlapping public async calls reseed a divergent clone", {
   first <- as.character(chat$chat("First"))
   clone <- chat$clone()
   clone$set_system_prompt("Clone instructions")
+  chat$set_model("model-b")
   results <- new.env(parent = emptyenv())
   completion_order <- character()
   capture <- function(promise, name) {
@@ -201,6 +202,8 @@ test_that("overlapping public async calls reseed a divergent clone", {
   original <- jsonlite::fromJSON(results$original)
   divergent <- jsonlite::fromJSON(results$clone)
   expect_identical(original$prompt, "Hold original async")
+  expect_identical(original$model, "model-b")
+  expect_identical(divergent$model, "default")
   expect_false(identical(divergent$sessionId, original$sessionId))
   expect_identical(divergent$prompt, paste0(
     "System instructions:\nClone instructions\n\nPrevious conversation:\n",
