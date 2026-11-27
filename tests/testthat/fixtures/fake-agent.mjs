@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 
 const mode = process.env.FAKE_AGENT_MODE || "echo";
-const reportsSession = ["session", "local-session", "missing-session", "shared-session"].includes(mode);
+const reportsSession = ["session", "local-session", "missing-session", "shared-session", "ambiguous-session"].includes(mode);
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 function send(obj) {
@@ -18,6 +18,11 @@ const sessionModels = new Map();
 const sessionPrompts = new Map();
 const failNextLoad = path.join(process.cwd(), "fail-next-load");
 const closedSession = path.join(process.cwd(), "closed-session");
+let invalidSessionId;
+
+if (mode === "missing-session" || mode === "local-session") {
+  appendFileSync(path.join(process.cwd(), "agent-starts"), "started\n");
+}
 
 if (mode === "hold-turn") {
   process.on("SIGTERM", () => {});
@@ -100,7 +105,9 @@ rl.on("line", (line) => {
     if (method === "session/load" && existsSync(failNextLoad)) {
       const error = mode === "missing-session"
         ? { code: -32002, message: "Session not found" }
-        : { code: -32000, message: "Simulated failure while reloading" };
+        : mode === "ambiguous-session"
+          ? { code: -32002, message: "SDK query closed before initialization reply" }
+          : { code: -32000, message: "Simulated failure while reloading" };
       if (mode !== "missing-session") unlinkSync(failNextLoad);
       send({ jsonrpc: "2.0", id, error });
       return;
@@ -131,6 +138,13 @@ rl.on("line", (line) => {
   }
 
   if (method === "session/set_model") {
+    if (params.sessionId === invalidSessionId) {
+      send({
+        jsonrpc: "2.0", id,
+        error: { code: -32002, message: `Session "${params.sessionId}" not found` }
+      });
+      return;
+    }
     sessionModels.set(params.sessionId, params.modelId);
     send({ jsonrpc: "2.0", id, result: {} });
     return;
@@ -200,6 +214,8 @@ rl.on("line", (line) => {
     if (mode === "gated-echo" && promptText === "Signal queue barrier") {
       writeFileSync(path.join(process.cwd(), "queue-barrier"), "");
     }
+
+    if (reportsSession && promptText === "Invalidate native session") invalidSessionId = sessionId;
 
     const answer = reportsSession
       ? JSON.stringify({

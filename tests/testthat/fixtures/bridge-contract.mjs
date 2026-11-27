@@ -332,6 +332,10 @@ async function expectInterruptedAnswer(chat, messages) {
   }, { name: "TypeError" });
 }
 
+async function agentStarts(chat) {
+  return (await readFile(path.join(chat.cwd, "agent-starts"), "utf8")).trim().split("\n").length;
+}
+
 for (const [mode, reason, model] of [
   ["local-session", /agent does not support session\/resume or session\/load/],
   ["local-session", /agent does not support session\/resume or session\/load/, "model-b"],
@@ -352,12 +356,45 @@ for (const [mode, reason, model] of [
     assert.equal(error.code, undefined);
 
     const retry = await sessionReply(chat, history, model);
+    assert.equal(await agentStarts(chat), 3);
     assert.notEqual(retry.sessionId, start.sessionId);
     assert.equal(retry.prompt,
       `Previous conversation:\nUser: Disconnect after this turn\n\nAssistant: ${start.assistant.content}\n\nContinue`);
     assert.equal(retry.model, model ?? "default");
   });
 }
+
+test("closing a confirmed-lost local session does not reopen its adapter", async (t) => {
+  const chat = await conversation(t, "missing-session");
+  const first = message("user", "Disconnect after this turn");
+  const start = await sessionReply(chat, [first]);
+  await waitForAgentExit(chat);
+
+  const failed = await chat.complete([first, start.assistant, message("user", "Continue")]);
+  assert.equal(failed.status, 500);
+  assert.match((await failed.json()).error.message, /Session not found/);
+  assert.equal((await chat.close()).deleted, true);
+  assert.equal(await agentStarts(chat), 2);
+});
+
+test("warm model selection reseeds after an explicit missing-session reply", async (t) => {
+  const chat = await conversation(t, "missing-session");
+  const first = message("user", "Invalidate native session");
+  const start = await sessionReply(chat, [first]);
+  const history = [first, start.assistant, message("user", "Continue")];
+  const failed = await chat.complete(history, false, "model-b");
+  assert.equal(failed.status, 500);
+  const { error } = await failed.json();
+  assert.ok(error.message.includes(`Session "${start.sessionId}" not found`));
+  assert.equal(await agentStarts(chat), 1);
+
+  const retry = await sessionReply(chat, history, "model-b");
+  assert.notEqual(retry.sessionId, start.sessionId);
+  assert.equal(retry.model, "model-b");
+  assert.equal(retry.prompt,
+    `Previous conversation:\nUser: Invalidate native session\n\nAssistant: ${start.assistant.content}\n\nContinue`);
+  assert.equal(await agentStarts(chat), 2);
+});
 
 test("a definitive reload failure does not replace a borrowed session", async (t) => {
   const chat = await conversation(t, "missing-session", { resumeSessionId: "existing-session" });
@@ -375,13 +412,16 @@ test("a definitive reload failure does not replace a borrowed session", async (t
   }
 });
 
-for (const [resumeSessionId, model] of [
-  [undefined, undefined], [undefined, "model-b"], ["existing-session", undefined]
+for (const [mode, resumeSessionId, model] of [
+  ["session", undefined, undefined], ["session", undefined, "model-b"],
+  ["session", "existing-session", undefined],
+  ["ambiguous-session", undefined, undefined], ["ambiguous-session", undefined, "model-b"]
 ]) {
   const sessionType = resumeSessionId ? "borrowed" : "local";
+  const failure = mode === "ambiguous-session" ? "an ambiguous resource error" : "a transient reload failure";
   const operation = model ? "model selection" : "prompt setup";
-  test(`a ${sessionType} session survives a transient reload failure during ${operation}`, async (t) => {
-    const chat = await conversation(t, "session", { resumeSessionId });
+  test(`a ${sessionType} session survives ${failure} during ${operation}`, async (t) => {
+    const chat = await conversation(t, mode, { resumeSessionId });
     const first = message("user", "Disconnect after this turn");
     const start = await sessionReply(chat, [first]);
     await waitForAgentExit(chat);
@@ -389,7 +429,9 @@ for (const [resumeSessionId, model] of [
     const failed = await chat.complete(history, false, model);
     assert.equal(failed.status, 500);
     const { error } = await failed.json();
-    assert.match(error.message, /Simulated failure while reloading/);
+    assert.match(error.message, mode === "ambiguous-session"
+      ? /SDK query closed before initialization reply/
+      : /Simulated failure while reloading/);
     assert.equal(error.type, "acpr_error_agent");
     assert.equal(error.code, undefined);
     const retry = await sessionReply(chat, history, model);

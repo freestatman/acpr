@@ -19,7 +19,7 @@ test_that("Node bridge honors the chat completions contract with the fake agent"
       ACPR_TEST_TOKEN = info$token,
       ACPR_TEST_DIR = withr::local_tempdir()
     ),
-    timeout = 120000,
+    timeout = 150000,
     error_on_status = FALSE
   )
   expect_equal(result$status, 0L, info = paste(result$stdout, result$stderr))
@@ -154,9 +154,16 @@ test_that("overlapping public async calls reseed a divergent clone", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
   acp_bridge_stop()
   on.exit(acp_bridge_stop(), add = TRUE)
-  withr::local_envvar(c(FAKE_AGENT_MODE = "session"))
   fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
   cwd <- withr::local_tempdir()
+  admission <- file.path(cwd, "clone-admitted")
+  withr::local_envvar(c(
+    FAKE_AGENT_MODE = "session",
+    ACPR_TEST_ACPX_RUNTIME = acp_acpx_runtime_path(),
+    ACPR_TEST_CLONE_ADMISSION_FILE = admission
+  ))
+  runtime_fixture <- normalizePath(testthat::test_path("fixtures", "acpx-registry.mjs"))
+  local_mocked_bindings(acp_acpx_runtime_path = function(...) runtime_fixture)
   chat <- chat_acp(
     I(c(acp_node_path(), fixture)),
     system_prompt = "Original instructions", cwd = cwd, echo = "none", timeout = 20
@@ -165,8 +172,12 @@ test_that("overlapping public async calls reseed a divergent clone", {
   clone <- chat$clone()
   clone$set_system_prompt("Clone instructions")
   results <- new.env(parent = emptyenv())
+  completion_order <- character()
   capture <- function(promise, name) {
-    record <- function(value) results[[name]] <- value
+    record <- function(value) {
+      completion_order <<- c(completion_order, name)
+      results[[name]] <- value
+    }
     promise$then(onFulfilled = record, onRejected = record)
   }
   wait_for <- function(ready) {
@@ -177,16 +188,13 @@ test_that("overlapping public async calls reseed a divergent clone", {
 
   capture(chat$chat_async("Hold original async"), "original")
   wait_for(function() file.exists(file.path(cwd, "async-turn-held")))
-  clone_started <- FALSE
-  clone$on_request_start(function(turns) {
-    clone_started <<- TRUE
-  })
   capture(clone$chat_async("Continue clone"), "clone")
-  wait_for(function() clone_started)
+  wait_for(function() file.exists(admission))
   expect_length(ls(results), 0L)
   file.create(file.path(cwd, "release-turn"))
 
   wait_for(function() length(ls(results)) == 2L)
+  expect_identical(completion_order, c("original", "clone"))
   if (inherits(results$original, "error")) stop(results$original)
   if (inherits(results$clone, "error")) stop(results$clone)
   original <- jsonlite::fromJSON(results$original)

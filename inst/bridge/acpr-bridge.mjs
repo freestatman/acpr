@@ -185,11 +185,27 @@ async function retireSession(conv, session, reason, survivor) {
     await conv.runtime.close({
       handle: session.handle,
       reason,
-      discardPersistentState: !backendId || backendId !== survivor?.handle.backendSessionId
+      discardPersistentState: reason !== "session-lost" &&
+        (!backendId || backendId !== survivor?.handle.backendSessionId)
     });
   } catch {
     // best effort cleanup
   }
+}
+
+function confirmsSessionLoss(error, backendId) {
+  const reply = error.cause;
+  if (!reply) {
+    return error.detailCode === "SESSION_RESUME_REQUIRED" &&
+      error.message.endsWith(": agent does not support session/resume or session/load");
+  }
+
+  if (![-32001, -32002].includes(reply.code) || typeof reply.message !== "string") return false;
+  const message = reply.message.trim().replace(/[.!]$/, "");
+  if (/^(session not found|unknown session)$/i.test(message)) return true;
+  const namedSession = /^(?:session (.+?) not found|unknown session (.+?))$/i.exec(message);
+  const referencedId = (namedSession?.[1] ?? namedSession?.[2])?.replace(/^["']|["']$/g, "");
+  return Boolean(backendId && referencedId === backendId);
 }
 
 function removeConversationDirectory(conv) {
@@ -487,13 +503,13 @@ async function handleChatCompletions(body, res, conv) {
     }
   } catch (err) {
     const setupError = (await promptStarted) ?? err;
-    if (session !== conv.session) {
+    const lostSession = session && !session.resumed &&
+      confirmsSessionLoss(setupError, session.handle.backendSessionId);
+    if (lostSession) {
+      await retireSession(conv, session, "session-lost");
+      if (conv.session === session) conv.session = null;
+    } else if (session !== conv.session) {
       await retireSession(conv, session, "replacement-failed", conv.session);
-    } else if (session && !session.resumed && setupError.detailCode === "SESSION_RESUME_REQUIRED" &&
-        ([-32001, -32002].includes(setupError.cause?.code) ||
-          (!setupError.cause &&
-            setupError.message.endsWith(": agent does not support session/resume or session/load")))) {
-      session.hashes = [];
     }
     const error = session?.resumed && session.hashes.length === 0
       ? { ...restartError, message: `${err.message || String(err)}. ${restartError.message}` }
