@@ -324,6 +324,26 @@ async function waitForAgentExit(chat) {
   assert.ok(disconnected);
 }
 
+for (const configured of [true, false]) {
+  test(`an explicit ${configured ? "configured" : "request"} model matching the initial model survives reload`, async (t) => {
+    const chat = await conversation(t, "model-reload", configured ? { model: "model-a" } : {});
+    const requestedModel = configured ? undefined : "model-a";
+    const first = message("user", "Disconnect after this turn");
+    const start = await sessionReply(chat, [first], requestedModel);
+    assert.equal(start.model, "model-a");
+    await waitForAgentExit(chat);
+
+    const response = await json(await chat.complete([
+      first, start.assistant, message("user", "Continue")
+    ], false, requestedModel));
+    const reply = JSON.parse(response.choices[0].message.content);
+    assert.equal(reply.sessionId, start.sessionId);
+    assert.equal(reply.prompt, "Continue");
+    assert.equal(reply.model, "model-a");
+    assert.equal(response.model, "model-a");
+  });
+}
+
 async function expectInterruptedAnswer(chat, messages) {
   const failed = await chat.complete([...messages, message("user", "Fail after partial output")], true);
   const reader = failed.body.getReader();

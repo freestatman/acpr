@@ -6,13 +6,14 @@ import readline from "node:readline";
 
 const mode = process.env.FAKE_AGENT_MODE || "echo";
 const configModel = mode === "ended-session" || mode === "evicted-session";
+const changesModelOnLoad = mode === "model-reload";
 const reportsSession = configModel || [
-  "session", "local-session", "missing-session", "shared-session", "ambiguous-session", "gated-model"
+  "session", "local-session", "missing-session", "shared-session", "ambiguous-session", "gated-model", "model-reload"
 ].includes(mode);
 const canCloseSession = configModel || mode === "shared-session";
 const models = ["default", "model-a", "model-b"];
 if (process.env.ACPR_BRIDGE_TOKEN) models.push("control-token-present");
-const initialModel = mode === "gated-model" ? "model-a" : "default";
+const initialModel = changesModelOnLoad || mode === "gated-model" ? "model-a" : "default";
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 function send(obj) {
@@ -117,7 +118,7 @@ rl.on("line", (line) => {
   }
 
   if (method === "session/new" || method === "session/load") {
-    if (method === "session/load" && existsSync(failNextLoad)) {
+    if (method === "session/load" && !changesModelOnLoad && existsSync(failNextLoad)) {
       let error = { code: -32000, message: "Simulated failure while reloading" };
       if (mode === "missing-session") {
         error = { code: -32002, message: `Session "${params.sessionId}" not found` };
@@ -132,16 +133,17 @@ rl.on("line", (line) => {
       return;
     }
     const sessionId = method === "session/load" ? params.sessionId : randomUUID();
+    const currentModel = method === "session/load" && changesModelOnLoad ? "model-b" : initialModel;
     sessionPrompts.set(sessionId, params._meta?.systemPrompt ?? null);
-    sessionModels.set(sessionId, initialModel);
+    sessionModels.set(sessionId, currentModel);
     const finishSetup = () => send({
       jsonrpc: "2.0",
       id,
       result: {
         sessionId,
-        ...(configModel ? { configOptions: modelOptions(initialModel) } : {
+        ...(configModel ? { configOptions: modelOptions(currentModel) } : {
           models: {
-            currentModelId: initialModel,
+            currentModelId: currentModel,
             availableModels: models.map(modelId => ({ modelId, name: modelId }))
           }
         })

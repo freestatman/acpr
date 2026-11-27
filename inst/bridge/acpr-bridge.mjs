@@ -365,29 +365,31 @@ async function handleChatCompletions(body, res, conv) {
         resumed: Boolean(ensureInput.resumeSessionId)
       };
       const status = await conv.runtime.getStatus({ handle: session.handle });
-      session.model = status.models?.currentModelId;
+      session.initialModel = status.models?.currentModelId;
       session.defaultModel = session.resumed && committed?.resumed &&
         session.handle.backendSessionId === committed.handle.backendSessionId
         ? committed.defaultModel
-        : session.model;
+        : session.initialModel;
       if (!committed) conv.session = session;
     }
 
     const requestedModel = body.model && body.model !== conv.cfg.agent
       ? body.model
-      : conv.cfg.model ?? session.defaultModel;
-    if (requestedModel && requestedModel !== session.model) {
+      : conv.cfg.model;
+    const effectiveModel = requestedModel ?? session.defaultModel;
+    const currentModel = session.selectedModel ?? (requestedModel ? undefined : session.initialModel);
+    if (effectiveModel && effectiveModel !== currentModel) {
       await conv.runtime.setModel({
         handle: session.handle,
-        model: requestedModel
+        model: effectiveModel
       });
-      session.model = requestedModel;
+      session.selectedModel = effectiveModel;
     }
 
     const stream = Boolean(body.stream);
     const completionId = `chatcmpl-${crypto.randomUUID()}`;
     const created = Math.floor(Date.now() / 1000);
-    const modelName = session.model || conv.cfg.agent;
+    const modelName = session.selectedModel || session.initialModel || conv.cfg.agent;
 
     let assistantText = "";
     let thinkingText = "";

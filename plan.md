@@ -107,6 +107,9 @@ flowchart TD
   - If they diverge (`set_turns()`, `$clone()`, edited history), open a fresh ACP session and seed it with a transcript of the prior turns, then send the new message.
 - Idle conversations are closed after a TTL; `DELETE` on Shiny session end.
 
+When Claude reports an ended query or an evicted session during model selection, the bridge releases the local transport and keeps the native session ID for reconnect.
+Remove this shim once the supported acpx release can retire and reconnect a stale model-control transport while preserving the native session ID.
+
 ### 5.3 Feature mapping
 
 | ellmer feature | v0.1 behaviour | Later |
