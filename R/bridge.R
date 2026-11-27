@@ -6,16 +6,16 @@ acp_random_token <- function(n_bytes = 24L) {
   paste(sprintf("%02x", as.integer(stats::runif(n_bytes, 0, 256))), collapse = "")
 }
 
-acp_is_cli_entry <- function(path) {
-  name <- basename(path)
-  if (name == "cli.js") {
+acp_path_component_matches <- function(path, name) {
+  component <- basename(path)
+  if (component == name) {
     return(TRUE)
   }
-  cli_name <- "^[cC][lL][iI][.][jJ][sS]$"
+  lower <- function(x) chartr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", x)
   dir <- dirname(path)
-  grepl(cli_name, name) &&
-    acp_is_valid_file(file.path(dir, "cli.js")) &&
-    length(list.files(dir, pattern = cli_name)) == 1L
+  lower(component) == name &&
+    file.exists(file.path(dir, name)) &&
+    sum(lower(list.files(dir)) == name) == 1L
 }
 
 acp_npm_cmd_target <- function(path) {
@@ -28,7 +28,7 @@ acp_npm_cmd_target <- function(path) {
   path_ext <- "PATHEXT=%PATHEXT:;.JS;=;%"
   dispatch <- "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "
   lines <- tryCatch(
-    readLines(path, n = length(header) + 5L),
+    readLines(path),
     warning = function(w) NULL,
     error = function(e) NULL
   )
@@ -62,13 +62,49 @@ acp_runtime_for_launcher <- function(bin) {
     return(NULL)
   }
   cli <- normalizePath(cli, winslash = "/", mustWork = TRUE)
-  if (!acp_is_cli_entry(cli)) {
+  dist <- dirname(cli)
+  if (!acp_path_component_matches(cli, "cli.js") ||
+      !acp_path_component_matches(dist, "dist")) {
     return(NULL)
   }
 
-  runtime <- file.path(dirname(cli), "runtime.js")
-  if (acp_is_valid_file(runtime)) {
-    normalizePath(runtime, mustWork = TRUE)
+  package_dir <- dirname(dist)
+  manifest_path <- file.path(package_dir, "package.json")
+  if (!acp_is_valid_file(manifest_path)) {
+    return(NULL)
+  }
+  manifest_path <- normalizePath(manifest_path, winslash = "/", mustWork = TRUE)
+  if (!identical(dirname(manifest_path), package_dir)) {
+    return(NULL)
+  }
+  manifest <- tryCatch(
+    jsonlite::read_json(manifest_path),
+    warning = function(w) NULL,
+    error = function(e) NULL
+  )
+  if (!is.list(manifest) || anyDuplicated(names(manifest)) ||
+      !identical(manifest[["name"]], "acpx")) {
+    return(NULL)
+  }
+  entries <- manifest[["bin"]]
+  exports <- manifest[["exports"]]
+  if (!is.list(entries) || anyDuplicated(names(entries)) ||
+      !is.list(exports) || anyDuplicated(names(exports))) {
+    return(NULL)
+  }
+  entry <- entries[["acpx"]]
+  if ((!identical(entry, "dist/cli.js") && !identical(entry, "./dist/cli.js")) ||
+      !identical(exports[["./runtime"]], "./dist/runtime.js")) {
+    return(NULL)
+  }
+
+  runtime <- file.path(dist, "runtime.js")
+  if (!acp_is_valid_file(runtime)) {
+    return(NULL)
+  }
+  runtime <- normalizePath(runtime, winslash = "/", mustWork = TRUE)
+  if (identical(dirname(runtime), dist)) {
+    runtime
   }
 }
 
