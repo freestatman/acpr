@@ -344,6 +344,36 @@ for (const configured of [true, false]) {
   });
 }
 
+for (const stream of [false, true]) {
+  test(`a reloaded adapter's default model is reported in ${stream ? "SSE" : "JSON"}`, async (t) => {
+    const chat = await conversation(t, "model-reload");
+    const first = message("user", "Disconnect after this turn");
+    const start = await sessionReply(chat, [first]);
+    assert.equal(start.model, "model-a");
+    await waitForAgentExit(chat);
+
+    const response = await chat.complete([first, start.assistant, message("user", "Continue")], stream);
+    let answer;
+    if (stream) {
+      assert.equal(response.status, 200);
+      const frames = (await response.text()).split("\n\n");
+      assert.equal(frames.pop(), "");
+      assert.equal(frames.pop(), "data: [DONE]");
+      const chunks = frames.map(frame => JSON.parse(frame.slice(6)));
+      for (const chunk of chunks) assert.equal(chunk.model, "model-b");
+      answer = chunks.map(chunk => chunk.choices[0].delta.content ?? "").join("");
+    } else {
+      const completion = await json(response);
+      assert.equal(completion.model, "model-b");
+      answer = completion.choices[0].message.content;
+    }
+    const reply = JSON.parse(answer);
+    assert.equal(reply.model, "model-b");
+    assert.equal(reply.sessionId, start.sessionId);
+    assert.equal(reply.prompt, "Continue");
+  });
+}
+
 async function expectInterruptedAnswer(chat, messages) {
   const failed = await chat.complete([...messages, message("user", "Fail after partial output")], true);
   const reader = failed.body.getReader();
@@ -548,6 +578,52 @@ test("a resumed streaming failure before any output returns the restart message 
   assert.equal(error.code, "acpr_restart_required");
   assert.match(error.message, /Start a new chat/);
 });
+
+for (const [stream, fork] of [[false, false], [true, false], [false, true], [true, true]]) {
+  test(`disconnecting a submitted ${stream ? "SSE" : "JSON"} ${fork ? "fork" : "resumed turn"} leaves it uncommitted`, async (t) => {
+    const chat = await conversation(t, "session", { resumeSessionId: "existing-session" });
+    const first = message("user", "First");
+    const start = await sessionReply(chat, [first]);
+    const history = [first, start.assistant];
+    const messages = [...history, message("user", "Hold original async")];
+    if (fork) messages.unshift(message("system", "Fork instructions"));
+    const client = httpRequest(new URL("/v1/chat/completions", process.env.ACPR_TEST_URL), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${chat.token}`, "Content-Type": "application/json" }
+    });
+    client.on("error", () => {});
+    client.on("response", response => response.resume());
+    const connected = once(client, "socket");
+    client.end(JSON.stringify({ messages, stream }));
+    const [socket] = await connected;
+    try {
+      const deadline = Date.now() + 10000;
+      while (!existsSync(path.join(chat.cwd, "async-turn-held"))) {
+        assert.ok(Date.now() < deadline, "Agent did not receive the prompt");
+        await delay(20);
+      }
+      const disconnected = once(socket, "close");
+      socket.end();
+      await disconnected;
+    } finally {
+      socket.destroy();
+      await chat.release();
+    }
+
+    const retry = [...history, message("user", "Retry")];
+    if (fork) {
+      const reply = await sessionReply(chat, retry);
+      assert.equal(reply.sessionId, start.sessionId);
+      assert.equal(reply.prompt, "Retry");
+    } else {
+      const blocked = await chat.complete(retry, stream);
+      assert.equal(blocked.status, 500);
+      const { error } = await blocked.json();
+      assert.equal(error.code, "acpr_restart_required");
+      assert.match(error.message, /Start a new chat/);
+    }
+  });
+}
 
 test("overlapping completions commit in order", async (t) => {
   const chat = await conversation(t, "gated-echo");

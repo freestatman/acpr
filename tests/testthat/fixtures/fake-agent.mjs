@@ -276,7 +276,7 @@ rl.on("line", (line) => {
       : `Echo: ${promptText}`;
     if (mode === "gated-echo" && promptText === "First") {
       afterRelease("release-turn", () => finishPrompt(id, sessionId, answer));
-    } else if (reportsSession && promptText === "Hold original async") {
+    } else if (reportsSession && promptText.endsWith("Hold original async")) {
       writeFileSync(path.join(process.cwd(), "async-turn-held"), "");
       afterRelease("release-turn", () => finishPrompt(id, sessionId, answer));
     } else {
