@@ -13,6 +13,11 @@ const PORT = Number(process.env.ACPR_BRIDGE_PORT || 0);
 let runtimeMod;
 try {
   runtimeMod = await import(pathToFileURL(ACPX_RUNTIME_PATH).href);
+  const missing = ["createAcpRuntime", "createAgentRegistry", "inspectAgentModels"]
+    .filter((name) => typeof runtimeMod[name] !== "function");
+  if (missing.length > 0) {
+    throw new TypeError(`Missing acpx runtime functions: ${missing.join(", ")}`);
+  }
 } catch (err) {
   fs.writeSync(1, JSON.stringify({ runtimeLoadError: String(err) }) + "\n");
   process.exit(2);

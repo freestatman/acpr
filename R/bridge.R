@@ -210,12 +210,17 @@ AcpBridge <- R6::R6Class(
       )
 
       handshake <- NULL
+      errors <- character()
       deadline <- proc.time()[["elapsed"]] + 10
-      while (proc.time()[["elapsed"]] < deadline) {
-        alive <- proc$is_alive()
-        lines <- proc$read_output_lines()
-        if (length(lines) > 0L) {
-          for (ln in lines) {
+      repeat {
+        remaining <- deadline - proc.time()[["elapsed"]]
+        if (remaining <= 0) break
+        io <- proc$poll_io(as.integer(ceiling(remaining * 1000)))
+        if (io[["error"]] == "ready") {
+          errors <- c(errors, proc$read_error_lines())
+        }
+        if (io[["output"]] == "ready") {
+          for (ln in proc$read_output_lines()) {
             parsed <- tryCatch(jsonlite::fromJSON(ln), error = function(e) NULL)
             if (is.list(parsed) && (!is.null(parsed$port) || is.character(parsed$runtimeLoadError))) {
               handshake <- parsed
@@ -224,8 +229,7 @@ AcpBridge <- R6::R6Class(
           }
           if (!is.null(handshake)) break
         }
-        if (!alive) break
-        Sys.sleep(0.05)
+        if (!proc$is_incomplete_output() && !proc$is_incomplete_error()) break
       }
 
       if (is.character(handshake$runtimeLoadError)) {
@@ -233,7 +237,7 @@ AcpBridge <- R6::R6Class(
         acp_abort_runtime(bin, call = call, runtime = runtime_js, detail = handshake$runtimeLoadError)
       }
       if (is.null(handshake)) {
-        err_out <- trimws(paste(proc$read_error_lines(), collapse = "\n"))
+        err_out <- trimws(paste(errors, collapse = "\n"))
         try(proc$kill(), silent = TRUE)
         acpr_abort(
           c(

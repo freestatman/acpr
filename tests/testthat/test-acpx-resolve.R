@@ -36,7 +36,7 @@ write_test_npm_shim <- function(path, target) {
 write_test_acpx_manifest <- function(package_dir, name = "acpx", bin = "dist/cli.js",
                                      runtime = "./dist/runtime.js") {
   jsonlite::write_json(
-    list(name = name, bin = list(acpx = bin), exports = list("./runtime" = runtime)),
+    list(name = name, type = "module", bin = list(acpx = bin), exports = list("./runtime" = runtime)),
     file.path(package_dir, "package.json"),
     auto_unbox = TRUE
   )
@@ -194,7 +194,8 @@ test_that("bridge startup replaces inherited runtime and control settings", {
   dir.create(dist)
   cli <- file.path(dist, "cli.js")
   runtime <- file.path(dist, "runtime.js")
-  file.create(cli, runtime)
+  file.create(cli)
+  file.copy(testthat::test_path("fixtures", "selected-runtime.mjs"), runtime)
   write_test_acpx_manifest(package_dir)
   withr::local_options(acpr.acpx_path = cli)
   withr::local_envvar(
@@ -208,6 +209,8 @@ test_that("bridge startup replaces inherited runtime and control settings", {
   info <- bridge$start()
   expect_gt(info$port, 0L)
   expect_true(bridge$request("GET", "/health")$ok)
+  models <- bridge$request("GET", "/v1/models")
+  expect_identical(models$data[[1]]$id, "selected-runtime-model")
 
   req <- httr2::request(paste0(info$url, "/health"))
   req <- httr2::req_headers(req, Authorization = "Bearer parent-token")
@@ -247,8 +250,23 @@ test_that("bridge startup gives managed recovery for runtime import failures", {
   expect_match(conditionMessage(err), "missing-dependency.js", fixed = TRUE)
   expect_false(bridge$is_alive())
 
+  file.copy(testthat::test_path("fixtures", "selected-runtime.mjs"), file.path(dist, "complete.mjs"))
+  exports <- c("createAcpRuntime", "createAgentRegistry", "inspectAgentModels")
+  for (invalid in exports) {
+    writeLines(c(
+      sprintf('export { %s } from "./complete.mjs";', paste(setdiff(exports, invalid), collapse = ", ")),
+      sprintf("export const %s = null;", invalid)
+    ), runtime)
+    err <- expect_error(bridge$start(), reinstall, class = "acpr_error_not_installed")
+    expect_match(conditionMessage(err), invalid, fixed = TRUE)
+    expect_false(bridge$is_alive())
+  }
+
   script <- file.path(package_dir, "no-handshake.mjs")
-  writeLines('process.stderr.write("Startup failed\\n", () => process.exit(2));', script)
+  writeLines(c(
+    'await new Promise((resolve) => process.stderr.write("startup output\\n".repeat(10000), resolve));',
+    'process.stderr.write("Startup failed", () => process.exit(2));'
+  ), script)
   expect_error(bridge$start(), "Startup failed", class = "acpr_error_agent")
 })
 
