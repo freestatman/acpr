@@ -9,20 +9,21 @@
 #' By default, `chat_acp()` runs in **plain chat** mode: an empty temporary
 #' working directory, client filesystem and terminal callbacks off, and
 #' `permissions = "deny-all"`. Opt in to project access explicitly with `cwd`
-#' and `permissions`.
+#' and `permissions`. Printing the chat shows the active directory and policy.
 #'
 #' Chat methods raise `acpr_error_unsupported` for R tools, imported tool
 #' history, native structured output, and image or document attachments.
-#' Ellmer reports HTTP rejections for requests sent to the bridge and rejects
-#' batch operations through its provider capability check. Each concurrent
-#' request can start an adapter process. For schema-guided extraction from text,
-#' use [acp_structured()].
+#' Direct chat and stream methods preserve classed bridge errors. Ellmer
+#' handles parallel HTTP errors and batch capability errors itself. Each
+#' concurrent request can start an adapter process. For schema-guided
+#' extraction from text, use [acp_structured()].
 #'
 #' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`,
 #'   `"gemini"`, `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw
 #'   command (via `I("...")`) or character vector command argv (via
 #'   `I(c("node", ...))`). On Windows, use argv for arguments containing
-#'   spaces. A simple scalar command is split on whitespace.
+#'   spaces. Use `I(list(executable))` for an executable path with no arguments.
+#'   A simple scalar command on Windows is split on whitespace.
 #'   `"agy"` is accepted as an alias for `"antigravity"`.
 #' @param system_prompt Optional system prompt string.
 #' @param model Optional model identifier advertised by the agent.
@@ -78,7 +79,7 @@ chat_acp <- function(agent = "claude",
     acpr_abort("{.code reasoning_effort} must be a non-empty character scalar.",
                class = "acpr_error_usage")
   }
-  resolved <- acp_resolve_agent_command(agent)
+  resolved <- acp_resolve_bridge_agent(agent)
   agent_name <- resolved$name
   agent_cmd <- resolved$argv
 
@@ -129,15 +130,13 @@ chat_acp <- function(agent = "claude",
     "/v1/conversations",
     body = list(
       agent = agent_name,
-      agentCommand = acp_wire_command(agent_cmd),
+      agentCommand = agent_cmd,
       agentEnv = if (length(agent_env) == 0L) NULL else as.list(agent_env),
       cwd = cwd,
       cwdIsTemp = cwd_is_temp,
       permissions = permissions,
       fs = fs_enabled,
       terminal = terminal_enabled,
-      systemPrompt = system_prompt,
-      model = model,
       reasoningEffort = reasoning_effort,
       resumeSessionId = resume,
       showActivity = show_activity,
@@ -152,7 +151,7 @@ chat_acp <- function(agent = "claude",
     base_url = paste0(info$url, "/v1"),
     name = paste0("acpx/", agent_name),
     credentials = function() conv_token,
-    model = model %||% agent_name,
+    model = model %||% paste0("acpr-default-", conv$id),
     preserve_thinking = TRUE,
     echo = echo
   )
@@ -160,7 +159,9 @@ chat_acp <- function(agent = "claude",
     provider = compatible$get_provider(),
     model = compatible$get_model_object(),
     system_prompt = system_prompt,
-    echo = echo
+    echo = echo,
+    cwd = cwd,
+    permissions = permissions
   )
   chat$on_request_start(acp_check_chat_contents)
   attr(chat, "acpr_conversation_id") <- conv$id
@@ -175,12 +176,64 @@ acp_unsupported_structured <- function(...) {
   )
 }
 
+acp_is_bridge_error <- function(error) {
+  is.list(error) && isTRUE(error$type %in% c("acpr_error_unsupported", "acpr_error_agent"))
+}
+
+acp_translate_chat_error <- function(error) {
+  if (inherits(error, "httr2_http")) {
+    body <- tryCatch(httr2::resp_body_json(error$resp), error = function(cnd) NULL)
+    bridge <- body$error
+    if (acp_is_bridge_error(bridge)) {
+      acpr_abort("{bridge$message}", class = bridge$type, parent = error)
+    }
+  }
+  stop(error)
+}
+
+acp_check_chat_completion <- function(chat) {
+  turn <- chat$last_turn()
+  if (inherits(turn, "ellmer::AssistantTurn") && acp_is_bridge_error(turn@json$error)) {
+    turns <- chat$get_turns(include_system_prompt = TRUE)
+    chat$set_turns(utils::head(turns, -2L))
+    bridge <- turn@json$error
+    acpr_abort("{bridge$message}", class = bridge$type)
+  }
+}
+
+acp_chat_iterator <- function(iterator, chat, async = FALSE) {
+  force(iterator)
+  force(chat)
+  function(..., close = FALSE) {
+    result <- tryCatch(iterator(..., close = close), error = acp_translate_chat_error)
+    if (close) return(result)
+    check <- function(value) {
+      if (coro::is_exhausted(value)) acp_check_chat_completion(chat)
+      value
+    }
+    if (async) promises::then(result, check, acp_translate_chat_error) else check(result)
+  }
+}
+
 # Keep ellmer's public chat interface, checking unsupported operations before
 # ellmer changes the tool list or sends an HTTP request.
 AcpChat <- R6::R6Class(
   "AcpChat",
   inherit = ellmer::Chat,
   public = list(
+    initialize = function(..., cwd, permissions) {
+      super$initialize(...)
+      private$safety_profile <- list(cwd = cwd, permissions = permissions)
+    },
+    chat = function(..., echo = NULL) {
+      result <- withVisible(tryCatch(super$chat(..., echo = echo), error = acp_translate_chat_error))
+      acp_check_chat_completion(self)
+      if (result$visible) result$value else invisible(result$value)
+    },
+    chat_async = function(..., tool_mode = c("concurrent", "sequential")) {
+      result <- tryCatch(super$chat_async(..., tool_mode = tool_mode), error = acp_translate_chat_error)
+      promises::catch(result, acp_translate_chat_error)
+    },
     register_tool = function(tool) {
       acpr_abort("ACP chats do not support R tools. Use a chat without registered tools.",
                  class = "acpr_error_unsupported")
@@ -189,15 +242,28 @@ AcpChat <- R6::R6Class(
     chat_structured_async = acp_unsupported_structured,
     stream = function(..., type = NULL, stream = c("text", "content"), controller = NULL) {
       if (!is.null(type)) acp_unsupported_structured()
-      super$stream(..., stream = stream, controller = controller)
+      iterator <- tryCatch(super$stream(..., stream = stream, controller = controller),
+                           error = acp_translate_chat_error)
+      acp_chat_iterator(iterator, self)
     },
     stream_async = function(..., type = NULL, tool_mode = c("concurrent", "sequential"),
                             stream = c("text", "content"), controller = NULL) {
       if (!is.null(type)) acp_unsupported_structured()
-      super$stream_async(..., tool_mode = tool_mode, stream = stream, controller = controller)
+      iterator <- tryCatch(super$stream_async(..., tool_mode = tool_mode, stream = stream, controller = controller),
+                           error = acp_translate_chat_error)
+      acp_chat_iterator(iterator, self, async = TRUE)
     }
-  )
+  ),
+  private = list(safety_profile = NULL),
+  active = list(acp_safety_profile = function() private$safety_profile)
 )
+
+#' @export
+print.AcpChat <- function(x, ...) {
+  profile <- x$acp_safety_profile
+  cat("ACP working directory ", profile$cwd, "\nACP permissions ", profile$permissions, "\n", sep = "")
+  NextMethod()
+}
 
 acp_check_chat_contents <- function(turns) {
   for (turn in turns) {

@@ -123,7 +123,7 @@ flowchart TD
 | `get_tokens()` | Filled when the adapter reports usage | |
 | `get_cost()` | `NA`: subscription, not metered | |
 | `parallel_chat()` | Supported. Each concurrent request can start an adapter process. | Automatic process-count warning after v0.1.0 |
-| `batch_chat()` | Ellmer rejects batch requests through its provider capability check. | |
+| `batch_chat()` | Classed error | |
 
 ### 5.4 Tool bridge (Phase 4, needs a spike)
 

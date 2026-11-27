@@ -27,7 +27,8 @@ acp_chat_close(chat)
 \code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
 command (via \code{I("...")}) or character vector command argv (via
 \code{I(c("node", ...))}). On Windows, use argv for arguments containing
-spaces. A simple scalar command is split on whitespace.
+spaces. Use \code{I(list(executable))} for an executable path with no arguments.
+A simple scalar command on Windows is split on whitespace.
 \code{"agy"} is accepted as an alias for \code{"antigravity"}.}
 
 \item{system_prompt}{Optional system prompt string.}
@@ -83,12 +84,12 @@ Because it returns a real \code{ellmer::Chat}, it works directly with
 By default, \code{chat_acp()} runs in \strong{plain chat} mode: an empty temporary
 working directory, client filesystem and terminal callbacks off, and
 \code{permissions = "deny-all"}. Opt in to project access explicitly with \code{cwd}
-and \code{permissions}.
+and \code{permissions}. Printing the chat shows the active directory and policy.
 
 Chat methods raise \code{acpr_error_unsupported} for R tools, imported tool
 history, native structured output, and image or document attachments.
-Ellmer reports HTTP rejections for requests sent to the bridge and rejects
-batch operations through its provider capability check. Each concurrent
-request can start an adapter process. For schema-guided extraction from text,
-use \code{\link[=acp_structured]{acp_structured()}}.
+Direct chat and stream methods preserve classed bridge errors. Ellmer
+handles parallel HTTP errors and batch capability errors itself. Each
+concurrent request can start an adapter process. For schema-guided
+extraction from text, use \code{\link[=acp_structured]{acp_structured()}}.
 }

@@ -193,8 +193,10 @@ async function closeSession(conv, session, reason) {
 }
 
 async function retainSession(conv, session) {
-  if (!conv.session && conversationsById.has(conv.id)) {
+  const cached = conv.session;
+  if (conversationsById.has(conv.id) && (!cached || (session.borrowed && !cached.borrowed))) {
     conv.session = session;
+    if (cached) await closeSession(conv, cached, "session-not-retained");
   } else {
     await closeSession(conv, session, "session-not-retained");
   }
@@ -214,8 +216,6 @@ async function handleCreateConversation(req, res) {
     permissions: body.permissions || "deny-all",
     fs: Boolean(body.fs),
     terminal: Boolean(body.terminal),
-    systemPrompt: body.systemPrompt || null,
-    model: body.model || null,
     reasoningEffort: body.reasoningEffort || null,
     resumeSessionId: body.resumeSessionId || null,
     showActivity: Boolean(body.showActivity),
@@ -247,14 +247,14 @@ function conversationError(err) {
 
 function completionUsage(usage) {
   if (!usage) return undefined;
-  const { inputTokens, outputTokens, totalTokens, cachedReadTokens } = usage;
+  const { inputTokens, outputTokens, totalTokens, cachedReadTokens, cachedWriteTokens } = usage;
+  const promptCounts = [inputTokens, cachedReadTokens, cachedWriteTokens];
   return {
-    prompt_tokens: inputTokens,
+    prompt_tokens: promptCounts.some((count) => count != null)
+      ? promptCounts.reduce((sum, count) => sum + (count ?? 0), 0) : undefined,
     completion_tokens: outputTokens,
-    total_tokens: totalTokens ?? (inputTokens != null && outputTokens != null
-      ? inputTokens + outputTokens : undefined),
-    prompt_tokens_details: cachedReadTokens != null && cachedReadTokens <= inputTokens
-      ? { cached_tokens: cachedReadTokens } : undefined
+    total_tokens: totalTokens,
+    prompt_tokens_details: cachedReadTokens != null ? { cached_tokens: cachedReadTokens } : undefined
   };
 }
 
@@ -263,15 +263,19 @@ async function configureSession(conv, session, model) {
   session.selection = undefined;
   const { handle } = session;
   if (model) await conv.runtime.setModel({ handle, model });
-  if (conv.cfg.reasoningEffort) {
-    const key = "reasoning_effort";
-    const capabilities = await conv.runtime.getCapabilities({ handle });
-    if (!capabilities.configOptionKeys?.includes(key)) {
-      throw Object.assign(new Error("This ACP session does not advertise the reasoning_effort configuration option."), {
+  const value = conv.cfg.reasoningEffort;
+  if (value) {
+    const status = await conv.runtime.getStatus({ handle });
+    const options = status.details?.configOptions ?? [];
+    const effort = options.find((option) => option.category === "thought_level") ??
+      options.find((option) => option.id === "reasoning_effort");
+    if (effort?.type !== "select" ||
+        !effort.options.flatMap((option) => option.options ?? [option]).some((option) => option.value === value)) {
+      throw Object.assign(new Error(`This ACP session does not advertise reasoning_effort '${value}'.`), {
         code: "ACP_BACKEND_UNSUPPORTED_CONTROL"
       });
     }
-    await conv.runtime.setConfigOption({ handle, key, value: conv.cfg.reasoningEffort });
+    await conv.runtime.setConfigOption({ handle, key: effort.id, value });
   }
   session.selection = model;
 }
@@ -287,7 +291,7 @@ async function startConversationSession(conv, systemPrompt) {
     cwd: conv.cfg.cwd,
     resumeSessionId
   };
-  if (conv.agentName === "claude" && systemPrompt) {
+  if (!resumeSessionId && conv.agentName === "claude" && systemPrompt) {
     ensureInput.sessionOptions = {
       systemPrompt: { mode: "replace", text: systemPrompt }
     };
@@ -356,9 +360,7 @@ async function handleChatCompletions(req, res, conv) {
       nonSystem.push({ role, text });
     }
   }
-  const systemPrompt = systemParts.length > 0
-    ? systemParts.join("\n\n")
-    : (conv.cfg.systemPrompt || "");
+  const systemPrompt = systemParts.join("\n\n");
 
   if (nonSystem.length === 0 || nonSystem[nonSystem.length - 1].role !== "user") {
     sendJson(res, 400, {
@@ -375,30 +377,26 @@ async function handleChatCompletions(req, res, conv) {
   const latestUser = nonSystem[nonSystem.length - 1];
   const priorHashes = priorMessages.map((m) => hashMessage(m.role, m.text));
 
-  let session = conv.session;
-  conv.session = null;
+  const cached = conv.session;
   const isPrefixMatch =
-    session?.turnHashes != null &&
-    session.systemPrompt === systemPrompt &&
-    priorHashes.length === session.turnHashes.length &&
-    priorHashes.every((h, idx) => h === session.turnHashes[idx]);
+    cached?.turnHashes != null &&
+    cached.systemPrompt === systemPrompt &&
+    priorHashes.length === cached.turnHashes.length &&
+    priorHashes.every((h, idx) => h === cached.turnHashes[idx]);
+  const isUnusedBorrowed = cached?.borrowed && cached.turnHashes === null;
 
-  const requestedModel = body.model && (conv.cfg.model || body.model !== conv.cfg.agent)
-    ? body.model : conv.cfg.model;
-  let promptText = latestUser.text;
+  const requestedModel = body.model && body.model !== `acpr-default-${conv.id}` ? body.model : null;
+  let session;
   let statusBefore;
 
   try {
-    if (!isPrefixMatch) {
-      if (session && session.turnHashes !== null) {
-        await closeSession(conv, session, "history-diverged");
-        session = null;
-      }
-      promptText = buildTranscriptPrompt(
-        conv.agentName === "claude" ? "" : systemPrompt,
-        priorMessages,
-        latestUser.text
-      );
+    if (isPrefixMatch || isUnusedBorrowed) {
+      if (cached.failure) throw new Error(cached.failure);
+      session = cached;
+      conv.session = null;
+    } else if (cached && !cached.borrowed) {
+      conv.session = null;
+      await closeSession(conv, cached, "history-diverged");
     }
     session ??= await startConversationSession(conv, systemPrompt);
     await configureSession(conv, session, requestedModel);
@@ -415,6 +413,11 @@ async function handleChatCompletions(req, res, conv) {
   }
 
   const stream = Boolean(body.stream);
+  const promptText = isPrefixMatch ? latestUser.text : buildTranscriptPrompt(
+    conv.agentName === "claude" && !session.borrowed ? "" : systemPrompt,
+    priorMessages,
+    latestUser.text
+  );
   const completionId = `chatcmpl-${crypto.randomUUID()}`;
   const created = Math.floor(Date.now() / 1000);
   const modelName = statusBefore.models?.currentModelId || requestedModel || conv.cfg.agent;
@@ -423,15 +426,14 @@ async function handleChatCompletions(req, res, conv) {
   let thinkingText = "";
   let firstChunk = true;
 
-  if (stream) {
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive"
-    });
-  }
-
   const writeSseDelta = (delta, finishReason = null, usage) => {
+    if (!res.headersSent) {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive"
+      });
+    }
     const chunk = {
       id: completionId,
       object: "chat.completion.chunk",
@@ -449,16 +451,18 @@ async function handleChatCompletions(req, res, conv) {
     res.write(`data: ${JSON.stringify(chunk)}\n\n`);
   };
 
+  let submitted;
   try {
-    const events = conv.runtime.runTurn({
+    const turn = conv.runtime.startTurn({
       handle: session.handle,
       text: promptText,
       mode: "prompt",
       requestId: crypto.randomUUID(),
       timeoutMs: conv.cfg.timeoutMs || undefined
     });
+    submitted = turn.promptStarted.then(() => true, () => false);
 
-    for await (const ev of events) {
+    for await (const ev of turn.events) {
       if (ev.type === "text_delta" && typeof ev.text === "string" && ev.text.length > 0) {
         if (ev.stream === "thought") {
           thinkingText += ev.text;
@@ -489,10 +493,14 @@ async function handleChatCompletions(req, res, conv) {
           firstChunk = false;
           writeSseDelta(delta);
         }
-      } else if (ev.type === "error") {
-        throw Object.assign(new Error(ev.message || "ACP turn failed"), { code: ev.code });
       }
     }
+
+    const result = await turn.result;
+    if (result.status === "failed") {
+      throw Object.assign(new Error(result.error.message), { code: result.error.code });
+    }
+    if (result.status === "cancelled") throw new Error("ACP turn cancelled.");
 
     const statusAfter = await conv.runtime.getStatus({ handle: session.handle });
     const before = statusBefore.usage?.perRequest ?? {};
@@ -538,10 +546,17 @@ async function handleChatCompletions(req, res, conv) {
       });
     }
   } catch (err) {
-    if (conv.session === session) conv.session = null;
-    await closeSession(conv, session, "turn-failed");
     const error = conversationError(err);
-    if (stream) {
+    if (session.borrowed) {
+      if (await submitted) {
+        session.failure = `Resumed ACP turn failed after submission: ${error.message} Reopen the native session to continue.`;
+        error.message = session.failure;
+      }
+      await retainSession(conv, session);
+    } else {
+      await closeSession(conv, session, "turn-failed");
+    }
+    if (res.headersSent) {
       res.write(`data: ${JSON.stringify({ error })}\n\n`);
       res.write("data: [DONE]\n\n");
       res.end();

@@ -46,6 +46,10 @@ acp_normalize_agent <- function(agent) {
   if (inherits(agent, "AsIs")) {
     return(agent)
   }
+  if (is.character(agent)) {
+    agent <- chartr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
+                    trimws(agent, whitespace = "[\\h\\v\uFEFF]"))
+  }
   if (identical(agent, "agy")) {
     return("antigravity")
   }
@@ -60,11 +64,11 @@ acp_resolve_agent_command <- function(agent) {
     }
     return(list(name = "custom", argv = cmd))
   }
-  if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
+  norm <- acp_normalize_agent(agent)
+  if (!is.character(norm) || length(norm) != 1L || is.na(norm) || !nzchar(norm)) {
     acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
   }
 
-  norm <- acp_normalize_agent(agent)
   if (identical(norm, "antigravity")) {
     agy_bin <- acp_which("agy")
     if (nzchar(agy_bin)) {
@@ -76,8 +80,20 @@ acp_resolve_agent_command <- function(agent) {
   list(name = norm, argv = NULL)
 }
 
-acp_wire_command <- function(command) {
-  if (length(command) > 1L) as.list(unname(command)) else unname(command)
+acp_resolve_bridge_agent <- function(agent) {
+  if (inherits(agent, "AsIs") && is.list(agent)) {
+    if (!length(agent) || !all(vapply(agent, function(arg) {
+      is.character(arg) && length(arg) == 1L && !is.na(arg) && nzchar(arg)
+    }, logical(1)))) {
+      acpr_abort("{.arg agent} argv must be a non-empty list of non-empty strings.",
+                 class = "acpr_error_usage")
+    }
+    return(list(name = "custom", argv = lapply(unname(agent), unname)))
+  }
+  resolved <- acp_resolve_agent_command(agent)
+  command <- unname(resolved$argv)
+  resolved$argv <- if (length(command) > 1L) as.list(command) else command
+  resolved
 }
 
 acp_bridge_profile_env <- function(agent, profile) {

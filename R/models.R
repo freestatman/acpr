@@ -11,7 +11,7 @@
 #' @return A `data.frame` with columns `id` and `name`.
 #' @export
 models_acp <- function(agent = "claude", cwd = ".", profile = NULL) {
-  resolved <- acp_resolve_agent_command(agent)
+  resolved <- acp_resolve_bridge_agent(agent)
   if (!is.character(cwd) || length(cwd) != 1L || is.na(cwd) || !dir.exists(cwd)) {
     acpr_abort("{.arg cwd} must be an existing directory: {.path {cwd}}.", class = "acpr_error_usage")
   }
@@ -21,7 +21,7 @@ models_acp <- function(agent = "claude", cwd = ".", profile = NULL) {
     cwd = normalizePath(cwd, mustWork = TRUE)
   )
   if (!is.null(resolved$argv)) {
-    query$agentCommand <- jsonlite::toJSON(acp_wire_command(resolved$argv), auto_unbox = TRUE)
+    query$agentCommand <- jsonlite::toJSON(resolved$argv, auto_unbox = TRUE)
   }
   overlay <- acp_bridge_profile_env(resolved$name, profile)
   if (length(overlay) > 0L) {

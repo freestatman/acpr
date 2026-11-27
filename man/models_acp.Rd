@@ -11,7 +11,8 @@ models_acp(agent = "claude", cwd = ".", profile = NULL)
 \code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
 command (via \code{I("...")}) or character vector command argv (via
 \code{I(c("node", ...))}). On Windows, use argv for arguments containing
-spaces. A simple scalar command is split on whitespace.
+spaces. Use \code{I(list(executable))} for an executable path with no arguments.
+A simple scalar command on Windows is split on whitespace.
 \code{"agy"} is accepted as an alias for \code{"antigravity"}.}
 
 \item{cwd}{Optional working directory for inspection. Defaults to \code{"."}.}
