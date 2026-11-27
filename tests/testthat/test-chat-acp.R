@@ -68,7 +68,7 @@ test_that("chat and discovery preserve profile identity and explicit one-element
   expect_identical(requests[["/v1/conversations"]]$agent, " ./LocalAdapter")
   expect_identical(requests[["/v1/models"]]$agent, " ./LocalAdapter")
 
-  for (name in c("AgY", " agy ")) {
+  for (name in c("AgY", " agy ", "Antigravity", " antigravity ", " CoDeX ")) {
     chat_acp(name)
     models_acp(name)
     expect_identical(requests[["/v1/conversations"]]$agent, name)
@@ -76,10 +76,12 @@ test_that("chat and discovery preserve profile identity and explicit one-element
     expect_null(requests[["/v1/conversations"]]$agentCommand)
     expect_null(requests[["/v1/models"]]$agentCommand)
   }
-  chat_acp("agy")
-  models_acp("agy")
-  expect_identical(requests[["/v1/conversations"]]$agentCommand, list("/local/agy", "acp", "--stdio"))
-  expect_identical(jsonlite::fromJSON(requests[["/v1/models"]]$agentCommand), c("/local/agy", "acp", "--stdio"))
+  for (name in c("agy", "antigravity")) {
+    chat_acp(name)
+    models_acp(name)
+    expect_identical(requests[["/v1/conversations"]]$agentCommand, list("/local/agy", "acp", "--stdio"))
+    expect_identical(jsonlite::fromJSON(requests[["/v1/models"]]$agentCommand), c("/local/agy", "acp", "--stdio"))
+  }
 
   executable <- "C:/Program Files/ACP Agent/agent.exe"
   chat_acp(I(list(executable)))
@@ -137,7 +139,7 @@ test_that("chat and discovery isolate profile authentication and routing", {
     ACPX_AUTH_CODEX_HOME = "",
     ACPX_AUTH_CODEX_API_KEY = " \t "
   ))
-  local_mocked_bindings(acp_resolve_bridge_agent = function(agent) {
+  local_mocked_bindings(acp_resolve_bridge_agent = function(agent, ...) {
     profile_args <- c("CODEX_HOME", profile, "CODEX_CONFIG", "DEFAULT_AUTH_REQUEST", "MODEL_PROVIDER",
                       "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
                       "CODEX_REVOKE_TOKEN_URL_OVERRIDE", "CODEX_APP_SERVER_LOGIN_CLIENT_ID",
@@ -169,7 +171,7 @@ test_that("Claude profiles fail closed before project settings can apply", {
   project <- withr::local_tempdir()
   profile <- withr::local_tempdir()
   startup <- file.path(project, "adapter-starts")
-  local_mocked_bindings(acp_resolve_bridge_agent = function(agent) {
+  local_mocked_bindings(acp_resolve_bridge_agent = function(agent, ...) {
     list(name = agent, argv = list("node", fixture, "--models", "--log-startup", startup))
   })
   chat_dirs <- list.files(tempdir(), pattern = "^acpr-chat-")
@@ -326,6 +328,23 @@ test_that("constructing a chat fixes the option-selected echo mode", {
   withr::local_options(ellmer_echo = "none")
   expect_output(reply <- withVisible(chat$chat("remember echo")), "Echo: remember echo")
   expect_false(reply$visible)
+})
+
+test_that("construction errors release only the failed chat registration", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  on.exit(acp_bridge_stop(), add = TRUE)
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  agent <- I(c("node", fixture))
+  existing <- chat_acp(agent, echo = "none")
+  count <- acp_bridge_status()$conversations
+  chat_dirs <- list.files(tempdir(), pattern = "^acpr-chat-")
+  expect_error(withr::with_options(list(ellmer_echo = "invalid"), chat_acp(agent)), "echo")
+  cwd <- withr::local_tempdir()
+  expect_error(chat_acp(agent, cwd = cwd, echo = "invalid"), "echo")
+  expect_true(dir.exists(cwd))
+  expect_identical(list.files(tempdir(), pattern = "^acpr-chat-"), chat_dirs)
+  expect_equal(acp_bridge_status()$conversations, count)
+  expect_identical(as.character(existing$chat("still open")), "Echo: still open")
 })
 
 test_that("both stream generators can be advanced and closed", {
@@ -539,6 +558,38 @@ test_that("a disconnected divergent stream preserves the original native session
   expect_identical(as.character(chat$chat("recall")), "first")
 })
 
+test_that("divergent JSON and SSE responses finish before retiring their original session", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  on.exit(acp_bridge_stop(), add = TRUE)
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  for (streaming in c(FALSE, TRUE)) {
+    events <- file.path(withr::local_tempdir(), "session-events")
+    release <- file.path(dirname(events), "complete-close")
+    chat <- chat_acp(I(c("node", fixture, "--resume", events, "--complete-close-on", release)), echo = "none")
+    chat$chat("first")
+    original <- Filter(function(event) identical(event$prompt, "first"), read_adapter_events(events))
+    original_id <- original[[1L]]$sessionId
+    chat$set_system_prompt("Revised instructions")
+    reply <- if (streaming) {
+      paste0(coro::collect(chat$stream("replacement")), collapse = "")
+    } else {
+      as.character(chat$chat("replacement"))
+    }
+    expect_match(reply, "replacement")
+    closed_original <- function() {
+      any(vapply(read_adapter_events(events), function(event) {
+        identical(event$event, "close") && identical(event$sessionId, original_id)
+      }, logical(1)))
+    }
+    expect_false(closed_original())
+    file.create(release)
+    deadline <- Sys.time() + 8
+    while (!closed_original() && Sys.time() < deadline) Sys.sleep(0.05)
+    expect_true(closed_original())
+    expect_match(as.character(chat$chat("recall")), "replacement$")
+  }
+})
+
 test_that("resumed sessions load lazily and survive rejected model changes", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
   on.exit(acp_bridge_stop(), add = TRUE)
@@ -657,7 +708,7 @@ test_that("ellmer receives reported usage for the current turn in JSON and SSE",
   expect_equal(tokens$output, c(47, 7, 0))
   expect_equal(tokens$cached_input, c(0, 0, 0))
 
-  local_mocked_bindings(acp_resolve_bridge_agent = function(agent) {
+  local_mocked_bindings(acp_resolve_bridge_agent = function(agent, ...) {
     list(name = agent, argv = list("node", fixture, "--usage"))
   })
   claude <- chat_acp("claude", echo = "none")

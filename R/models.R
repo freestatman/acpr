@@ -18,7 +18,7 @@
 #' @return A `data.frame` with columns `id` and `name`.
 #' @export
 models_acp <- function(agent = "claude", cwd = ".", profile = NULL) {
-  resolved <- acp_resolve_bridge_agent(agent)
+  resolved <- acp_resolve_bridge_agent(agent, profile)
   if (!is.character(cwd) || length(cwd) != 1L || is.na(cwd) || !dir.exists(cwd)) {
     acpr_abort("{.arg cwd} must be an existing directory: {.path {cwd}}.", class = "acpr_error_usage")
   }

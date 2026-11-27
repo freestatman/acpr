@@ -31,11 +31,20 @@ const logIndex = process.argv.findIndex((arg) => arg === "--resume" || arg === "
 const eventLog = logIndex < 0 ? null : process.argv[logIndex + 1];
 const completionIndex = process.argv.indexOf("--complete-turn-on");
 const completionFile = completionIndex < 0 ? null : process.argv[completionIndex + 1];
+const closeIndex = process.argv.indexOf("--complete-close-on");
+const closeFile = closeIndex < 0 ? null : process.argv[closeIndex + 1];
 const largeModel = process.argv.includes("--alias") ? "fake-large[preview]" : "fake-large";
 const effortId = process.argv.includes("--thought-level") ? "effort" : "reasoning_effort";
 
 function logEvent(event, sessionId, prompt) {
   if (eventLog) appendFileSync(eventLog, JSON.stringify({ event, sessionId, prompt }) + "\n");
+}
+
+async function waitForFile(file) {
+  const deadline = Date.now() + 10000;
+  while (!existsSync(file) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
 }
 
 function effortOption(value) {
@@ -109,6 +118,9 @@ rl.on("line", async (line) => {
   }
 
   if (method === "session/close" && canResume) {
+    if (closeFile && sessions.get(params.sessionId)?.history[0] === "first") {
+      await waitForFile(closeFile);
+    }
     logEvent("close", params.sessionId);
     sessions.delete(params.sessionId);
     send({ jsonrpc: "2.0", id, result: {} });
@@ -203,10 +215,7 @@ rl.on("line", async (line) => {
       }
     }
     if (completionFile && promptText.endsWith("slow divergent turn")) {
-      const deadline = Date.now() + 10000;
-      while (!existsSync(completionFile) && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
+      await waitForFile(completionFile);
     }
     send({
       jsonrpc: "2.0",

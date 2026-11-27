@@ -3,6 +3,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import path from "node:path";
 import fs from "node:fs";
+import { finished } from "node:stream/promises";
 import { pathToFileURL } from "node:url";
 
 const ACPX_RUNTIME_PATH = process.env.ACPR_ACPX_RUNTIME;
@@ -563,8 +564,6 @@ async function handleChatCompletions(req, res, conv, original) {
       hashMessage("user", latestUser.text),
       hashMessage("assistant", assistantText)
     ];
-    await retainSession(conv, session, original, cached === session ? null : cached);
-
     if (stream) {
       if (firstChunk) {
         writeSseDelta({ role: "assistant", content: "" });
@@ -595,6 +594,8 @@ async function handleChatCompletions(req, res, conv, original) {
         ]
       });
     }
+    await finished(res, { cleanup: true });
+    await retainSession(conv, session, original, cached === session ? null : cached);
   } catch (err) {
     const error = conversationError(err);
     const promptSubmitted = await submitted;
@@ -609,7 +610,7 @@ async function handleChatCompletions(req, res, conv, original) {
     } else {
       await closeSession(conv, session, "turn-failed");
     }
-    if (res.destroyed) return;
+    if (res.destroyed || res.writableEnded) return;
     if (res.headersSent) {
       res.write(`data: ${JSON.stringify({ error })}\n\n`);
       res.write("data: [DONE]\n\n");

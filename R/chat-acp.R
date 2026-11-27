@@ -88,7 +88,7 @@ chat_acp <- function(agent = "claude",
     acpr_abort("{.code reasoning_effort} must be a non-empty character scalar.",
                class = "acpr_error_usage")
   }
-  resolved <- acp_resolve_bridge_agent(agent)
+  resolved <- acp_resolve_bridge_agent(agent, profile)
   agent_name <- resolved$name
   agent_cmd <- resolved$argv
 
@@ -155,8 +155,8 @@ chat_acp <- function(agent = "claude",
     )
   )
   registered <- TRUE
-
-  acp_register_shiny_cleanup(conv$id)
+  constructed <- FALSE
+  on.exit(if (!constructed) acp_close_conversation(conv$id), add = TRUE)
 
   conv_token <- conv$token
   detached_token <- conv$detachedToken
@@ -194,6 +194,8 @@ chat_acp <- function(agent = "claude",
   )
   attr(chat, "acpr_conversation_id") <- conv$id
   attr(chat, "acpr_agent") <- agent_name
+  acp_register_shiny_cleanup(conv$id)
+  constructed <- TRUE
   chat
 }
 
@@ -376,7 +378,10 @@ acp_check_chat_contents <- function(turns) {
 #' @rdname chat_acp
 #' @export
 acp_chat_close <- function(chat) {
-  conv_id <- attr(chat, "acpr_conversation_id")
+  acp_close_conversation(attr(chat, "acpr_conversation_id"))
+}
+
+acp_close_conversation <- function(conv_id) {
   if (is.null(conv_id) || !nzchar(conv_id) || !acp_bridge_is_alive()) {
     return(invisible(FALSE))
   }

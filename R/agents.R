@@ -80,7 +80,7 @@ acp_resolve_agent_command <- function(agent) {
   list(name = norm, argv = NULL)
 }
 
-acp_resolve_bridge_agent <- function(agent) {
+acp_resolve_bridge_agent <- function(agent, profile = NULL) {
   if (inherits(agent, "AsIs") && is.list(agent)) {
     if (length(agent) != 1L || !is.character(agent[[1L]]) || length(agent[[1L]]) != 1L ||
         is.na(agent[[1L]]) || !nzchar(agent[[1L]])) {
@@ -95,7 +95,7 @@ acp_resolve_bridge_agent <- function(agent) {
     if (!nzchar(canonical)) {
       acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
     }
-    if (canonical %in% acp_agent_registry()$name) agent <- canonical
+    if (!is.null(profile) && canonical %in% c("codex", "claude")) agent <- canonical
   }
   resolved <- acp_resolve_agent_command(agent)
   command <- unname(resolved$argv)
