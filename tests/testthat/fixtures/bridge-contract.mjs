@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -47,6 +47,33 @@ async function sessionReply(chat, messages, model) {
   const assistant = choices[0].message;
   return { assistant, ...JSON.parse(assistant.content) };
 }
+
+test("the bridge control bearer stays out of conversation adapters and model probes", async (t) => {
+  const chat = await conversation(t, "session");
+  const reply = await sessionReply(chat, [message("user", "Check adapter environment")]);
+  assert.equal(reply.hasControlToken, false);
+  const query = new URLSearchParams({ cwd: path.dirname(agent), agentCommand: "node fake-agent.mjs" });
+  const { data } = await json(await request("GET", `/v1/models?${query}`, control));
+  assert.deepEqual(data.map(model => model.id), ["default", "model-a", "model-b"]);
+});
+
+test("named Claude receives native instructions for new, loaded, and reseeded sessions", async (t) => {
+  for (const resumeSessionId of [undefined, "existing-session"]) {
+    const chat = await conversation(t, "session", { agent: "claude", resumeSessionId });
+    const first = message("user", "First");
+    const start = await sessionReply(chat, [message("system", "Original instructions"), first]);
+    assert.equal(start.nativeSystemPrompt, "Original instructions");
+    assert.equal(start.prompt, "First");
+    if (resumeSessionId) assert.equal(start.sessionId, resumeSessionId);
+
+    const fork = await sessionReply(chat, [
+      message("system", "Edited instructions"), first, start.assistant, message("user", "Continue")
+    ]);
+    assert.notEqual(fork.sessionId, start.sessionId);
+    assert.equal(fork.nativeSystemPrompt, "Edited instructions");
+    assert.equal(fork.prompt, `Previous conversation:\nUser: First\n\nAssistant: ${start.assistant.content}\n\nContinue`);
+  }
+});
 
 test("matching history keeps the session warm and edited history seeds a fresh session", async (t) => {
   const chat = await conversation(t, "session");
@@ -163,6 +190,56 @@ test("a rejected fork preserves the committed resumed session", async (t) => {
   assert.equal(retry.prompt, "Continue");
 });
 
+test("a resumed chat can retry after the connection fails before submission", async (t) => {
+  const resumeSessionId = "existing-session";
+  const chat = await conversation(t, "session", { resumeSessionId });
+  const first = message("user", "Disconnect after this turn");
+  const start = await sessionReply(chat, [first]);
+  const marker = path.join(chat.cwd, "fail-next-load");
+  const deadline = Date.now() + 5000;
+  while (!existsSync(marker) && Date.now() < deadline) await delay(20);
+  const pid = Number(await readFile(marker, "utf8"));
+  let disconnected = false;
+  while (!disconnected && Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+      await delay(20);
+    } catch (err) {
+      assert.equal(err.code, "ESRCH");
+      disconnected = true;
+    }
+  }
+  assert.ok(disconnected);
+  const history = [first, start.assistant, message("user", "Continue")];
+  const failed = await chat.complete(history);
+  assert.equal(failed.status, 500);
+  const { error } = await failed.json();
+  assert.match(error.message, /Simulated failure while reloading/);
+  assert.equal(error.type, "acpr_error_agent");
+  assert.equal(error.code, undefined);
+  const retry = await sessionReply(chat, history);
+  assert.equal(retry.sessionId, resumeSessionId);
+  assert.equal(retry.prompt, "Continue");
+});
+
+for (const stream of [false, true]) {
+  test(`a submitted ${stream ? "SSE" : "JSON"} fork failure preserves the resumed session`, async (t) => {
+    const resumeSessionId = "existing-session";
+    const chat = await conversation(t, "session", { resumeSessionId });
+    const system = message("system", "Original instructions");
+    const first = message("user", "First");
+    const start = await sessionReply(chat, [system, first]);
+    const failed = await chat.complete([
+      message("system", "Edited instructions"), first, start.assistant, message("user", "Fail this turn")
+    ], stream);
+    assert.equal(failed.status, stream ? 200 : 500);
+    assert.match(await failed.text(), /Simulated fake agent error/);
+    const retry = await sessionReply(chat, [system, first, start.assistant, message("user", "Continue")]);
+    assert.equal(retry.sessionId, resumeSessionId);
+    assert.equal(retry.prompt, "Continue");
+  });
+}
+
 for (const stream of [false, true]) {
   test(`a failed submitted ${stream ? "SSE" : "JSON"} turn requires an explicit restart of a resumed chat`, async (t) => {
     const chat = await conversation(t, "session", { resumeSessionId: "existing-session" });
@@ -171,12 +248,17 @@ for (const stream of [false, true]) {
     const history = [first, start.assistant];
     const failed = await chat.complete([...history, message("user", "Fail this turn")], stream);
     assert.equal(failed.status, stream ? 200 : 500);
+    const payload = await failed.text();
+    if (stream) {
+      assert.match(payload, /"content":"Partial answer\."/);
+      assert.doesNotMatch(payload, /"finish_reason":"stop"/);
+    }
     const error = stream
-      ? (await failed.text()).split("\n\n")
+      ? payload.split("\n\n")
         .filter(frame => frame.startsWith("data: {"))
         .map(frame => JSON.parse(frame.slice(6)))
         .find(frame => frame.error).error
-      : (await failed.json()).error;
+      : JSON.parse(payload).error;
     assert.equal(error.type, "acpr_error_agent");
     assert.equal(error.code, "acpr_restart_required");
 
@@ -203,6 +285,20 @@ test("overlapping completions commit in order and close drains the active stream
   assert.equal(existsSync(chat.cwd), false);
 });
 
+test("closing a conversation skips queued prompts and lets the active stream finish", async (t) => {
+  const chat = await conversation(t, "slow-echo", { cwdIsTemp: true });
+  const stream = await chat.complete([message("user", "First")], true);
+  const waiting = chat.complete([message("user", "Do not run")], true);
+  await delay(50);
+  const closed = chat.close();
+  assert.match(await stream.text(), /"content":"Echo: First"/);
+  const rejected = await waiting;
+  assert.equal(rejected.status, 401);
+  assert.equal((await rejected.json()).error.message, "Conversation is closed");
+  assert.equal((await closed).deleted, true);
+  assert.equal(existsSync(chat.cwd), false);
+});
+
 test("a disconnected queued completion leaves the active history intact", async (t) => {
   const chat = await conversation(t, "slow-echo");
   const first = message("user", "First");
@@ -223,7 +319,7 @@ test("a disconnected queued completion leaves the active history intact", async 
 });
 
 for (const stream of [false, true]) {
-  test(`retry reseeds committed history after a failed ${stream ? "forked SSE" : "warm JSON"} turn`, async (t) => {
+  test(`retry recovers committed history after a failed ${stream ? "forked SSE" : "warm JSON"} turn`, async (t) => {
     const chat = await conversation(t, "session");
     const system = message("system", "Original");
     const first = message("user", "Hello");
@@ -240,9 +336,14 @@ for (const stream of [false, true]) {
       assert.equal((await failed.json()).error.type, "acpr_error_agent");
     }
     const retry = await sessionReply(chat, [system, first, start.assistant, message("user", "Retry")]);
-    assert.notEqual(retry.sessionId, start.sessionId);
-    assert.equal(retry.prompt,
-      `System instructions:\nOriginal\n\nPrevious conversation:\nUser: Hello\n\nAssistant: ${start.assistant.content}\n\nRetry`);
+    if (stream) {
+      assert.equal(retry.sessionId, start.sessionId);
+      assert.equal(retry.prompt, "Retry");
+    } else {
+      assert.notEqual(retry.sessionId, start.sessionId);
+      assert.equal(retry.prompt,
+        `System instructions:\nOriginal\n\nPrevious conversation:\nUser: Hello\n\nAssistant: ${start.assistant.content}\n\nRetry`);
+    }
   });
 }
 

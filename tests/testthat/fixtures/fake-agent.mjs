@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
+import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import readline from "node:readline";
 
 const mode = process.env.FAKE_AGENT_MODE || "echo";
@@ -12,8 +14,15 @@ function send(obj) {
 let clientCapabilities;
 let permissionPrompt;
 const sessionModels = new Map();
+const sessionPrompts = new Map();
+const failNextLoad = path.join(process.cwd(), "fail-next-load");
 
-function finishPrompt(id, sessionId, text) {
+if (mode === "hold-turn") {
+  process.on("SIGTERM", () => {});
+  setInterval(() => {}, 1000);
+}
+
+function sendPromptChunk(sessionId, text) {
   send({
     jsonrpc: "2.0",
     method: "session/update",
@@ -25,6 +34,10 @@ function finishPrompt(id, sessionId, text) {
       }
     }
   });
+}
+
+function finishPrompt(id, sessionId, text) {
+  sendPromptChunk(sessionId, text);
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
 }
 
@@ -67,7 +80,15 @@ rl.on("line", (line) => {
   }
 
   if (method === "session/new" || method === "session/load") {
+    if (method === "session/load" && existsSync(failNextLoad)) {
+      unlinkSync(failNextLoad);
+      send({ jsonrpc: "2.0", id, error: { code: -32000, message: "Simulated failure while reloading" } });
+      return;
+    }
     const sessionId = method === "session/load" ? params.sessionId : randomUUID();
+    sessionPrompts.set(sessionId, params._meta?.systemPrompt ?? null);
+    const models = ["default", "model-a", "model-b"];
+    if (process.env.ACPR_BRIDGE_TOKEN) models.push("control-token-present");
     sessionModels.set(sessionId, "default");
     send({
       jsonrpc: "2.0",
@@ -76,7 +97,7 @@ rl.on("line", (line) => {
         sessionId,
         models: {
           currentModelId: "default",
-          availableModels: ["default", "model-a", "model-b"].map(modelId => ({ modelId, name: modelId }))
+          availableModels: models.map(modelId => ({ modelId, name: modelId }))
         }
       }
     });
@@ -98,6 +119,7 @@ rl.on("line", (line) => {
       .join("\n");
 
     if (mode === "error" || (mode === "session" && promptText.endsWith("Fail this turn"))) {
+      if (mode === "session") sendPromptChunk(sessionId, "Partial answer.");
       send({
         jsonrpc: "2.0",
         id,
@@ -113,7 +135,7 @@ rl.on("line", (line) => {
         sessionId,
         update: {
           sessionUpdate: "agent_thought_chunk",
-          content: { type: "text", text: "Considering prompt." }
+          content: { type: "text", text: mode === "hold-turn" ? `Considering prompt. PID ${process.pid}` : "Considering prompt." }
         }
       }
     });
@@ -139,12 +161,22 @@ rl.on("line", (line) => {
     if (mode === "hold-turn") return;
 
     const answer = mode === "session"
-      ? JSON.stringify({ sessionId, prompt: promptText, model: sessionModels.get(sessionId) })
+      ? JSON.stringify({
+        sessionId, prompt: promptText, model: sessionModels.get(sessionId),
+        nativeSystemPrompt: sessionPrompts.get(sessionId),
+        hasControlToken: Boolean(process.env.ACPR_BRIDGE_TOKEN)
+      })
       : `Echo: ${promptText}`;
     if (mode === "slow-echo") {
       setTimeout(() => finishPrompt(id, sessionId, answer), 300);
     } else {
       finishPrompt(id, sessionId, answer);
+    }
+    if (mode === "session" && promptText === "Disconnect after this turn") {
+      process.stdout.write("", () => {
+        writeFileSync(failNextLoad, String(process.pid));
+        process.exit(0);
+      });
     }
     return;
   }

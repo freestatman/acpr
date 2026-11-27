@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 
 const ACPX_RUNTIME_PATH = process.env.ACPR_ACPX_RUNTIME;
 const CONTROL_TOKEN = process.env.ACPR_BRIDGE_TOKEN || crypto.randomBytes(24).toString("hex");
+delete process.env.ACPR_BRIDGE_TOKEN;
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.ACPR_BRIDGE_PORT || 0);
 
@@ -117,6 +118,8 @@ function safeEqual(a, b) {
 const conversationsById = new Map();
 /** @type {Map<string, any>} */
 const conversationsByToken = new Map();
+const modelProbes = new Set();
+const shutdownSignal = new AbortController();
 
 function createConversationRuntime(cfg) {
   const overrides = {};
@@ -150,7 +153,7 @@ function createConversationRuntime(cfg) {
 
 async function closeConversation(conv) {
   conversationsByToken.delete(conv.token);
-  await conv.pending;
+  await conv.activeTurn;
   if (conv.session) await retireSession(conv, conv.session, "conversation-closed");
   if (conv.runtime && typeof conv.runtime.shutdown === "function") {
     try {
@@ -215,7 +218,8 @@ async function handleCreateConversation(req, res) {
     runtime,
     session: null,
     sessionCounter: 0,
-    pending: Promise.resolve()
+    pending: Promise.resolve(),
+    activeTurn: null
   };
 
   conversationsById.set(id, conv);
@@ -297,6 +301,7 @@ async function handleChatCompletions(body, res, conv) {
     priorHashes.every((h, idx) => h === committed.hashes[idx]);
 
   let session = committed;
+  let promptStarted;
   try {
     if (!isPrefixMatch) {
       conv.sessionCounter += 1;
@@ -311,10 +316,8 @@ async function handleChatCompletions(body, res, conv) {
         ensureInput.resumeSessionId = conv.cfg.resumeSessionId;
       }
 
-      if (conv.agentName === "claude" && systemPrompt) {
-        ensureInput.sessionOptions = {
-          systemPrompt: { mode: "replace", text: systemPrompt }
-        };
+      if (conv.cfg.agent === "claude" && systemPrompt) {
+        ensureInput.sessionOptions = { systemPrompt };
       }
 
       session = {
@@ -334,11 +337,6 @@ async function handleChatCompletions(body, res, conv) {
         model: requestedModel
       });
       session.model = requestedModel;
-    }
-
-    if (session !== conv.session) {
-      await retireSession(conv, committed, "history-diverged");
-      conv.session = session;
     }
 
     const stream = Boolean(body.stream);
@@ -376,12 +374,9 @@ async function handleChatCompletions(body, res, conv) {
     };
 
     const promptText = session.needsSeed
-      ? buildTranscriptPrompt(conv.agentName === "claude" ? "" : systemPrompt, priorMessages, latestUser.text)
+      ? buildTranscriptPrompt(conv.cfg.agent === "claude" ? "" : systemPrompt, priorMessages, latestUser.text)
       : latestUser.text;
-    session.needsSeed = false;
-    conv.cfg.resumeSessionId = null;
-    session.hashes = [];
-    const events = conv.runtime.runTurn({
+    const turn = conv.runtime.startTurn({
       handle: session.handle,
       text: promptText,
       mode: "prompt",
@@ -389,7 +384,14 @@ async function handleChatCompletions(body, res, conv) {
       timeoutMs: conv.cfg.timeoutMs || undefined
     });
 
-    for await (const ev of events) {
+    promptStarted = turn.promptStarted.then(() => {
+      session.needsSeed = false;
+      conv.cfg.resumeSessionId = null;
+      session.hashes = [];
+      if (session.resumed && committed?.resumed) committed.hashes = [];
+    }, () => {});
+
+    for await (const ev of turn.events) {
       if (ev.type === "text_delta" && typeof ev.text === "string" && ev.text.length > 0) {
         if (ev.stream === "thought") {
           thinkingText += ev.text;
@@ -420,9 +422,13 @@ async function handleChatCompletions(body, res, conv) {
           firstChunk = false;
           writeSseDelta(delta);
         }
-      } else if (ev.type === "error") {
-        throw new Error(ev.message || "ACP turn failed");
       }
+    }
+
+    const result = await turn.result;
+    await promptStarted;
+    if (result.status !== "completed") {
+      throw new Error(result.error?.message || "ACP turn cancelled");
     }
 
     session.hashes = [
@@ -430,6 +436,11 @@ async function handleChatCompletions(body, res, conv) {
       hashMessage("user", latestUser.text),
       hashMessage("assistant", assistantText)
     ];
+
+    if (session !== conv.session) {
+      await retireSession(conv, committed, "history-diverged");
+      conv.session = session;
+    }
 
     if (stream) {
       if (firstChunk) {
@@ -461,7 +472,8 @@ async function handleChatCompletions(body, res, conv) {
       });
     }
   } catch (err) {
-    if (session !== conv.session) await retireSession(conv, session, "model-selection-failed");
+    await promptStarted;
+    if (session !== conv.session) await retireSession(conv, session, "replacement-failed");
     const error = session?.resumed && session.hashes.length === 0
       ? { ...restartError, message: `${err.message || String(err)}. ${restartError.message}` }
       : { message: err.message || String(err), type: "acpr_error_agent" };
@@ -505,13 +517,21 @@ async function handleModels(req, res, url) {
     const inspectOpts = {
       agentCommand: cmdArgv,
       cwd,
-      timeoutMs: 30000
+      timeoutMs: 30000,
+      signal: shutdownSignal.signal
     };
     if (agentEnv && Object.keys(agentEnv).length > 0) {
       inspectOpts.agentProcessEnv = agentEnv;
     }
 
-    const models = await inspectAgentModels(inspectOpts);
+    const probe = inspectAgentModels(inspectOpts);
+    modelProbes.add(probe);
+    let models;
+    try {
+      models = await probe;
+    } finally {
+      modelProbes.delete(probe);
+    }
 
     const data = [];
     if (models && Array.isArray(models.availableModels) && models.availableModels.length > 0) {
@@ -593,7 +613,14 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const turn = conv.pending.then(() => {
-        if (!res.destroyed) return handleChatCompletions(body, res, conv);
+        if (res.destroyed) return;
+        if (!conversationsByToken.has(bearer)) {
+          sendJson(res, 401, { error: { message: "Conversation is closed" } });
+          return;
+        }
+        const active = handleChatCompletions(body, res, conv);
+        conv.activeTurn = active.catch(() => {});
+        return active;
       });
       conv.pending = turn.catch(() => {});
       await turn;
@@ -611,11 +638,13 @@ async function shutdown() {
   server.close();
   server.closeAllConnections();
   conversationsByToken.clear();
-  process.once("exit", () => {
-    for (const conv of conversationsById.values()) removeConversationDirectory(conv);
-  });
-  setTimeout(() => process.exit(0), 750).unref();
-  await Promise.allSettled(Array.from(conversationsById.values(), conv => conv.runtime.shutdown()));
+  shutdownSignal.abort();
+  const conversations = Array.from(conversationsById.values());
+  await Promise.allSettled([
+    ...modelProbes,
+    ...conversations.map(conv => conv.runtime.shutdown())
+  ]);
+  for (const conv of conversations) removeConversationDirectory(conv);
   process.exit(0);
 }
 

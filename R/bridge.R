@@ -213,7 +213,7 @@ AcpBridge <- R6::R6Class(
         if (was_running) {
           try(proc$write_input("stop"), silent = TRUE)
         }
-        try(proc$wait(1000L), silent = TRUE)
+        try(proc$wait(10000L), silent = TRUE)
         if (proc$is_alive()) {
           try(proc$kill(), silent = TRUE)
         }
