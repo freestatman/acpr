@@ -245,26 +245,18 @@ function conversationError(err) {
   };
 }
 
-function completionUsage(usage) {
+function completionUsage(usage, agent) {
   if (!usage) return undefined;
-  const { inputTokens, outputTokens, totalTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens } = usage;
+  const { inputTokens, outputTokens, totalTokens, cachedReadTokens, cachedWriteTokens } = usage;
   const cached = (cachedReadTokens ?? 0) + (cachedWriteTokens ?? 0);
-  let promptTokens = inputTokens;
-  let cacheDetails;
-  if (cached > 0) {
-    promptTokens = undefined;
-    const excess = totalTokens - inputTokens - outputTokens;
-    if (!(thoughtTokens > 0) && excess === cached) promptTokens = inputTokens + cached;
-    if (!(thoughtTokens > 0) && excess === 0 && cached <= inputTokens) promptTokens = inputTokens;
-    if (promptTokens !== undefined && cachedReadTokens != null) {
-      cacheDetails = { cached_tokens: cachedReadTokens };
-    }
-  }
+  const cacheExclusive = agent === "claude" || agent === "codex";
   return {
-    prompt_tokens: promptTokens,
+    prompt_tokens: cacheExclusive && inputTokens != null ? inputTokens + cached :
+      cached === 0 ? inputTokens : undefined,
     completion_tokens: outputTokens,
     total_tokens: totalTokens,
-    prompt_tokens_details: cacheDetails
+    prompt_tokens_details: cacheExclusive && inputTokens != null && cachedReadTokens != null
+      ? { cached_tokens: cachedReadTokens } : undefined
   };
 }
 
@@ -272,7 +264,19 @@ async function configureSession(conv, session, model) {
   if (model === session.selection) return;
   session.selection = undefined;
   const { handle } = session;
-  if (model) await conv.runtime.setModel({ handle, model });
+  if (model || session.defaultModel !== undefined) {
+    const defaultModel = session.defaultModel === undefined
+      ? (await conv.runtime.getStatus({ handle })).models?.currentModelId ?? null
+      : session.defaultModel;
+    const target = model ?? defaultModel;
+    if (!target) {
+      throw Object.assign(new Error("This ACP session did not advertise a default model to restore."), {
+        code: "ACP_BACKEND_UNSUPPORTED_CONTROL"
+      });
+    }
+    await conv.runtime.setModel({ handle, model: target });
+    session.defaultModel = defaultModel;
+  }
   const value = conv.cfg.reasoningEffort;
   if (value) {
     const status = await conv.runtime.getStatus({ handle });
@@ -519,7 +523,7 @@ async function handleChatCompletions(req, res, conv) {
     const before = statusBefore.usage?.perRequest ?? {};
     const after = statusAfter.usage?.perRequest ?? {};
     const usageKey = Object.keys(after).find((key) => !Object.hasOwn(before, key));
-    const usage = completionUsage(usageKey === undefined ? undefined : after[usageKey]);
+    const usage = completionUsage(usageKey === undefined ? undefined : after[usageKey], conv.cfg.agent);
     session.systemPrompt = systemPrompt;
     session.turnHashes = [
       ...priorHashes,

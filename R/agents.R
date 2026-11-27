@@ -97,8 +97,8 @@ acp_resolve_bridge_agent <- function(agent) {
 }
 
 acp_bridge_profile_env <- function(agent, profile) {
-  if (identical(agent, "custom") && !is.null(profile)) {
-    acpr_abort("An isolated {.arg profile} requires a named agent. Custom adapter commands have no known credential location.",
+  if (!is.null(profile) && !agent %in% acp_agents()$name) {
+    acpr_abort("An isolated {.arg profile} requires a named agent listed by {.fn acp_agents}.",
                class = "acpr_error_unsupported")
   }
   acp_profile_env(agent, profile)

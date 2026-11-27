@@ -34,7 +34,8 @@
 #' @param permissions Permission policy passed to `acpx`: `"deny-all"` (default),
 #'   `"approve-reads"`, or `"approve-all"`.
 #' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]). Requires a named agent.
+#'   directory (for example from [acp_profile_dir()]). Requires an agent listed
+#'   by [acp_agents()].
 #'   When `NULL`, uses the host user's default CLI login.
 #' @param resume Optional existing ACP session ID to resume on the agent side
 #'   (`resumeSessionId`). The session is opened on the first turn and released
@@ -201,12 +202,19 @@ acp_is_bridge_error <- function(error) {
   is.list(error) && isTRUE(error$type %in% c("acpr_error_unsupported", "acpr_error_agent"))
 }
 
-acp_translate_chat_error <- function(error, chat) {
+acp_translate_chat_error <- function(error, chat, before) {
   if (!is.null(error$acpr_failed_turn) && identical(chat$last_turn(), error$acpr_failed_turn)) {
     turns <- chat$get_turns(include_system_prompt = TRUE)
     chat$set_turns(utils::head(turns, -2L))
   }
   if (inherits(error, "httr2_http")) {
+    turns <- chat$get_turns(include_system_prompt = TRUE)
+    n <- length(turns)
+    if (n == length(before) + 2L &&
+        inherits(turns[[n]], "ellmer::AssistantPartialTurn") &&
+        identical(utils::head(turns, -2L), before)) {
+      chat$set_turns(before)
+    }
     body <- tryCatch(httr2::resp_body_json(error$resp), error = function(cnd) NULL)
     bridge <- body$error
     if (acp_is_bridge_error(bridge)) {
@@ -281,10 +289,8 @@ AcpChat <- R6::R6Class(
       private$detached_provider %||% super$get_provider()
     },
     on_request_end = function(callback) {
-      if (!is.function(callback) || !identical(names(formals(callback)), "turn")) {
-        acpr_abort("{.arg callback} must be a function with one argument named {.arg turn}.",
-                   class = "acpr_error_usage")
-      }
+      unregister <- super$on_request_end(callback)
+      unregister()
       super$on_request_end(function(turn) {
         acp_check_chat_completion(turn)
         callback(turn)
@@ -319,7 +325,8 @@ AcpChat <- R6::R6Class(
     resume_context = NULL,
     detached_provider = NULL,
     request = function(expr, async = FALSE) {
-      translate <- function(error) acp_translate_chat_error(error, self)
+      before <- self$get_turns(include_system_prompt = TRUE)
+      translate <- function(error) acp_translate_chat_error(error, self, before)
       owner <- !is.null(attr(self, "acpr_conversation_id", exact = TRUE))
       result <- acp_with_resume_owner(
         private$resume_context, owner, tryCatch(withVisible(expr), error = translate), async

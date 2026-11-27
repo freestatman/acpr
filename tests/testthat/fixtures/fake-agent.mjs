@@ -74,7 +74,7 @@ rl.on("line", (line) => {
       result: {
         sessionId,
         models: process.argv.includes("--models") ? {
-          currentModelId: "fake-fast",
+          currentModelId: process.argv.includes("--hidden-default") ? "fake-hidden-default" : "fake-fast",
           availableModels: [
             { modelId: "fake-fast", name: "Fast" },
             { modelId: largeModel, name: "Large" },
@@ -173,10 +173,21 @@ rl.on("line", (line) => {
         params: { sessionId, update: { sessionUpdate: "usage_update", used: 18, size: 1000, _meta: { usage: inclusive } } }
       });
     }
+    if (process.argv.includes("--usage") && promptText === "codex stream usage") {
+      const streamed = { inputTokens: 30, cachedReadTokens: 20, outputTokens: 9, thoughtTokens: 1, totalTokens: 60 };
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId, update: { sessionUpdate: "usage_update", used: 60, size: 1000, _meta: { usage: streamed } } }
+      });
+    }
     let finalUsage;
     if (process.argv.includes("--usage")) {
       if (promptText === "final usage") finalUsage = { ...usage, totalTokens: 1107 };
       if (promptText === "ambiguous usage") finalUsage = usage;
+      if (promptText === "codex usage") {
+        finalUsage = { inputTokens: 1500, cachedReadTokens: 500, outputTokens: 450, thoughtTokens: 50, totalTokens: 2500 };
+      }
     }
     send({
       jsonrpc: "2.0",

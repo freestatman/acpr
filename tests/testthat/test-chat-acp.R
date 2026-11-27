@@ -24,9 +24,13 @@ test_that("chat_acp validates arguments", {
   expect_error(chat_acp("claude", cwd = "/nonexistent-acpr-dir-xyz"), class = "acpr_error_usage")
 })
 
-test_that("custom adapter commands require the default credential context", {
+test_that("unlisted agent names and custom commands require the default credential context", {
   profile <- file.path(withr::local_tempdir(), "profile")
-  for (agent in list(I("node adapter.mjs"), I(c("node", "adapter.mjs")))) {
+  local_mocked_bindings(
+    acp_bridge_start = function() stop("Unexpected bridge launch"),
+    acp_bridge_request = function(...) stop("Unexpected bridge request")
+  )
+  for (agent in list("codex-acp", I("node adapter.mjs"), I(c("node", "adapter.mjs")), I(list("adapter")))) {
     expect_error(chat_acp(agent, profile = profile), "named agent", class = "acpr_error_unsupported")
     expect_error(models_acp(agent, profile = profile), "named agent", class = "acpr_error_unsupported")
   }
@@ -95,6 +99,9 @@ test_that("chat_acp returns a real ellmer::Chat driven end-to-end by the Node br
   )
   expect_true(inherits(chat, "Chat"))
   expect_output(print(chat), "ACP permissions deny-all")
+  callback_turn <- NULL
+  unregister <- chat$on_request_end(function(turn, ...) callback_turn <<- turn)
+  expect_error(chat$on_request_end(function(other) NULL), "argument.*turn")
 
   st <- acp_bridge_status()
   expect_true(st$running)
@@ -105,6 +112,8 @@ test_that("chat_acp returns a real ellmer::Chat driven end-to-end by the Node br
   expect_match(ans1, "Echo:.*hello bridge")
   expect_identical(as.character(ans1), "Echo: System instructions:\nBe concise.\n\nhello bridge")
   turn1 <- chat$last_turn()
+  expect_identical(callback_turn, turn1)
+  unregister()
   classes1 <- vapply(attr(turn1, "contents", exact = TRUE), function(x) class(x)[1], character(1))
   expect_true("ellmer::ContentThinking" %in% classes1)
   expect_true("ellmer::ContentText" %in% classes1)
@@ -275,18 +284,35 @@ test_that("model and reasoning effort are applied to each ACP session", {
   expect_identical(as.character(default$chat("default")), "Echo (fake-fast): default")
   default$set_model("custom")
   expect_identical(as.character(default$chat("warm")), "Echo (custom): warm")
+  default$set_model("acpr/default")
+  expect_identical(as.character(default$chat("restored")), "Echo (fake-fast): restored")
+  default$set_model("custom")
   default$set_turns(list())
   expect_identical(as.character(default$chat("fresh")), "Echo (custom): fresh")
+
+  hidden <- chat_acp(I(c("node", fixture, "--models", "--hidden-default")), model = "fake-large", echo = "none")
+  expect_identical(as.character(hidden$chat("first")), "Echo (fake-large): first")
+  hidden$set_model("acpr/default")
+  expect_error(hidden$chat("unrestorable"), "fake-hidden-default", class = "acpr_error_unsupported")
 })
 
-test_that("a model rejection preserves a warm owned ACP session", {
+test_that("HTTP model rejections preserve chat history and the warm owned session", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
   on.exit(acp_bridge_stop(), add = TRUE)
   fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
   chat <- chat_acp(I(c("node", fixture, "--models")), model = "fake-fast", echo = "none")
   chat$chat("first")
+  turns <- chat$get_turns()
   chat$set_model("no-such-model")
   expect_error(chat$chat("rejected"), "no-such-model", class = "acpr_error_unsupported")
+  expect_identical(chat$get_turns(), turns)
+  expect_error(chat$chat("echo rejected", echo = "output"), "no-such-model", class = "acpr_error_unsupported")
+  expect_identical(chat$get_turns(), turns)
+  expect_error(coro::collect(chat$stream("stream rejected")), "no-such-model", class = "acpr_error_unsupported")
+  expect_identical(chat$get_turns(), turns)
+  expect_error(await_chat_result(coro::async_collect(chat$stream_async("async stream rejected"))),
+               "no-such-model", class = "acpr_error_unsupported")
+  expect_identical(chat$get_turns(), turns)
   chat$set_model("fake-fast")
   expect_identical(as.character(chat$chat("recall")), "first")
 })
@@ -311,17 +337,22 @@ test_that("resumed sessions load lazily and survive rejected model changes", {
   branch <- chat$clone()
   expect_match(as.character(branch$chat("identical prefix fork")), "identical prefix fork$")
   expect_match(ellmer::parallel_chat_text(chat, list("parallel fork"), on_error = "stop"), "parallel fork$")
+  turns <- chat$get_turns()
   chat$set_model("no-such-model")
-  expect_error(chat$chat("rejected"), "no-such-model", class = "acpr_error_unsupported")
+  expect_error(coro::collect(chat$stream("rejected")), "no-such-model", class = "acpr_error_unsupported")
+  expect_identical(chat$get_turns(), turns)
   chat$set_model("fake-large")
   expect_identical(await_chat_result(chat$chat_async("continued")), "Echo (resumed, fake-large, high): continued")
   expect_error(branch$chat("fail fork"), "Fake prompt rejected", class = "acpr_error_agent")
   expect_match(as.character(branch$chat("successful fork")), "successful fork$")
   expect_match(as.character(branch$chat("second successful fork")), "User: successful fork", fixed = TRUE)
-  expect_identical(as.character(chat$chat("recall")), paste("native seed", first_prompt, "continued", sep = " | "))
+  chat$set_model("acpr/default")
+  expect_identical(as.character(chat$chat("restored")), "Echo (resumed, fake-fast, high): restored")
+  expect_identical(as.character(chat$chat("recall")),
+                   paste("native seed", first_prompt, "continued", "restored", sep = " | "))
   turns <- chat$get_turns()
   callback_ran <- FALSE
-  chat$on_request_end(function(turn) {
+  chat$on_request_end(function(turn, ...) {
     callback_ran <<- TRUE
     chat$set_turns(list())
   })
@@ -333,9 +364,9 @@ test_that("resumed sessions load lazily and survive rejected model changes", {
   expect_true(acp_chat_close(chat))
   adapter_events <- read_adapter_events(events)
   borrowed <- Filter(function(record) record$sessionId == "borrowed-session", adapter_events)
-  expect_identical(vapply(borrowed, function(record) record$event, character(1)), c("load", rep("prompt", 4)))
+  expect_identical(vapply(borrowed, function(record) record$event, character(1)), c("load", rep("prompt", 5)))
   expect_identical(vapply(borrowed[-1], function(record) record$prompt, character(1)),
-                   c(first_prompt, "continued", "recall", "fail borrowed stream"))
+                   c(first_prompt, "continued", "restored", "recall", "fail borrowed stream"))
 })
 
 test_that("completions report the confirmed model ID for an acpx alias", {
@@ -359,10 +390,11 @@ test_that("ellmer receives reported usage for the current turn in JSON and SSE",
   fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
   chat <- chat_acp(I(c("node", fixture, "--usage")), echo = "none")
 
-  chat$chat("final usage")
-  expect_equal(attr(chat$last_turn(), "json", exact = TRUE)$usage$total_tokens, 1107)
   coro::collect(chat$stream("usage update"))
-  expect_equal(attr(chat$last_turn(), "json", exact = TRUE)$usage$total_tokens, 14230)
+  ambiguous <- attr(chat$last_turn(), "json", exact = TRUE)$usage
+  expect_equal(ambiguous$total_tokens, 14230)
+  expect_null(ambiguous$prompt_tokens_details)
+  expect_null(ambiguous$prompt_tokens)
   chat$chat("ambiguous usage")
   ambiguous <- attr(chat$last_turn(), "json", exact = TRUE)$usage
   expect_null(ambiguous$total_tokens)
@@ -370,9 +402,28 @@ test_that("ellmer receives reported usage for the current turn in JSON and SSE",
   expect_null(ambiguous$prompt_tokens)
   chat$chat("no usage")
   tokens <- chat$get_tokens()
-  expect_equal(tokens$input, c(100, 7527, 0, 0))
-  expect_equal(tokens$output, c(7, 47, 7, 0))
-  expect_equal(tokens$cached_input, c(1000, 6656, 0, 0))
+  expect_equal(tokens$input, c(0, 0, 0))
+  expect_equal(tokens$output, c(47, 7, 0))
+  expect_equal(tokens$cached_input, c(0, 0, 0))
+
+  local_mocked_bindings(acp_resolve_bridge_agent = function(agent) {
+    list(name = agent, argv = list("node", fixture, "--usage"))
+  })
+  claude <- chat_acp("claude", echo = "none")
+  claude$chat("final usage")
+  expect_equal(claude$get_tokens()$input, 100)
+  expect_equal(claude$get_tokens()$cached_input, 1000)
+  expect_equal(attr(claude$last_turn(), "json", exact = TRUE)$usage$total_tokens, 1107)
+
+  codex <- chat_acp("codex", echo = "none")
+  codex$chat("codex usage")
+  expect_equal(attr(codex$last_turn(), "json", exact = TRUE)$usage$total_tokens, 2500)
+  coro::collect(codex$stream("codex stream usage"))
+  expect_equal(attr(codex$last_turn(), "json", exact = TRUE)$usage$total_tokens, 60)
+  tokens <- codex$get_tokens()
+  expect_equal(tokens$input, c(1500, 30))
+  expect_equal(tokens$output, c(450, 9))
+  expect_equal(tokens$cached_input, c(500, 20))
 })
 
 test_that("ACP chats reject unsupported ellmer features with actionable conditions", {

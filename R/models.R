@@ -6,7 +6,8 @@
 #' @inheritParams chat_acp
 #' @param cwd Optional working directory for inspection. Defaults to `"."`.
 #' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]). Requires a named agent.
+#'   directory (for example from [acp_profile_dir()]). Requires an agent listed
+#'   by [acp_agents()].
 #'
 #' @return A `data.frame` with columns `id` and `name`.
 #' @export
