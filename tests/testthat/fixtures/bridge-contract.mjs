@@ -59,13 +59,13 @@ test("matching history keeps the session warm and edited history seeds a fresh s
   assert.equal(next.prompt, "Continue");
 
   const editedHistory = [
-    system, first, start.assistant, message("user", "Edited question"), message("assistant", "Edited reply")
+    system, first, start.assistant, message("user", "Continue"), message("assistant", "Edited reply")
   ];
   const latest = message("user", "Resume");
   const fork = await sessionReply(chat, [...editedHistory, latest]);
   assert.notEqual(fork.sessionId, start.sessionId);
   assert.equal(fork.prompt,
-    `System instructions:\nBe concise.\n\nPrevious conversation:\nUser: Hello\n\nAssistant: ${start.assistant.content}\n\nUser: Edited question\n\nAssistant: Edited reply\n\nResume`);
+    `System instructions:\nBe concise.\n\nPrevious conversation:\nUser: Hello\n\nAssistant: ${start.assistant.content}\n\nUser: Continue\n\nAssistant: Edited reply\n\nResume`);
 
   const follow = await sessionReply(chat, [...editedHistory, latest, fork.assistant, message("user", "More")]);
   assert.equal(follow.sessionId, fork.sessionId);
@@ -108,6 +108,37 @@ test("the agent uses the configured and selected models on fresh sessions", asyn
   ], "model-b");
   assert.notEqual(fork.sessionId, next.sessionId);
   assert.equal(fork.model, "model-b");
+});
+
+test("model rejection returns a typed error and preserves the warm session", async (t) => {
+  const chat = await conversation(t, "session", { model: "model-a" });
+  const first = message("user", "Hello");
+  const start = await sessionReply(chat, [first]);
+  const history = [first, start.assistant, message("user", "Continue")];
+  for (const stream of [false, true]) {
+    const rejected = await chat.complete(history, stream, "unavailable");
+    assert.equal(rejected.status, 500);
+    assert.equal((await rejected.json()).error.type, "acpr_error_agent");
+  }
+  const retry = await sessionReply(chat, history);
+  assert.equal(retry.sessionId, start.sessionId);
+  assert.equal(retry.model, "model-a");
+  assert.equal(retry.prompt, "Continue");
+});
+
+test("overlapping completions commit in order and close drains the active stream", async (t) => {
+  const chat = await conversation(t, "slow-echo", { cwdIsTemp: true });
+  const first = message("user", "First");
+  const stream = await chat.complete([first], true);
+  const history = [first, message("assistant", "Echo: First"), message("user", "Second")];
+  const next = chat.complete(history, true);
+  const firstBody = await stream.text();
+  assert.match(firstBody, /"content":"Echo: First"/);
+  const secondStream = await next;
+  const closed = chat.close();
+  assert.match(await secondStream.text(), /"content":"Echo: Second"/);
+  assert.equal((await closed).deleted, true);
+  assert.equal(existsSync(chat.cwd), false);
 });
 
 for (const stream of [false, true]) {

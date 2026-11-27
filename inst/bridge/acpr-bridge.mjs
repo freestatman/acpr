@@ -151,6 +151,7 @@ function createConversationRuntime(cfg) {
 async function closeConversation(conv) {
   conversationsById.delete(conv.id);
   conversationsByToken.delete(conv.token);
+  await conv.pending;
   if (conv.handle && conv.runtime) {
     try {
       await conv.runtime.close({
@@ -209,7 +210,8 @@ async function handleCreateConversation(req, res) {
     handle: null,
     sessionCounter: 0,
     turnHashes: [],
-    currentModel: null
+    currentModel: null,
+    pending: Promise.resolve()
   };
 
   conversationsById.set(id, conv);
@@ -218,9 +220,7 @@ async function handleCreateConversation(req, res) {
   sendJson(res, 200, { id, token });
 }
 
-async function handleChatCompletions(req, res, conv) {
-  const body = await readJsonBody(req);
-
+async function handleChatCompletions(body, res, conv) {
   if (Array.isArray(body.tools) && body.tools.length > 0) {
     sendJson(res, 400, {
       error: {
@@ -281,10 +281,10 @@ async function handleChatCompletions(req, res, conv) {
     priorHashes.length === conv.turnHashes.length &&
     priorHashes.every((h, idx) => h === conv.turnHashes[idx]);
 
-  conv.turnHashes = [];
   let promptText = latestUser.text;
 
   if (!isPrefixMatch) {
+    conv.turnHashes = [];
     if (conv.handle) {
       try {
         await conv.runtime.close({
@@ -327,50 +327,51 @@ async function handleChatCompletions(req, res, conv) {
     );
   }
 
-  const requestedModel = body.model && body.model !== conv.cfg.agent ? body.model : conv.cfg.model;
-  if (requestedModel && requestedModel !== conv.currentModel) {
-    await conv.runtime.setModel({
-      handle: conv.handle,
-      model: requestedModel
-    });
-    conv.currentModel = requestedModel;
-  }
-
-  const stream = Boolean(body.stream);
-  const completionId = `chatcmpl-${crypto.randomUUID()}`;
-  const created = Math.floor(Date.now() / 1000);
-  const modelName = conv.currentModel || conv.cfg.agent;
-
-  let assistantText = "";
-  let thinkingText = "";
-  let firstChunk = true;
-
-  if (stream) {
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive"
-    });
-  }
-
-  const writeSseDelta = (delta, finishReason = null) => {
-    const chunk = {
-      id: completionId,
-      object: "chat.completion.chunk",
-      created,
-      model: modelName,
-      choices: [
-        {
-          index: 0,
-          delta,
-          finish_reason: finishReason
-        }
-      ]
-    };
-    res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-  };
-
   try {
+    const requestedModel = body.model && body.model !== conv.cfg.agent ? body.model : conv.cfg.model;
+    if (requestedModel && requestedModel !== conv.currentModel) {
+      await conv.runtime.setModel({
+        handle: conv.handle,
+        model: requestedModel
+      });
+      conv.currentModel = requestedModel;
+    }
+
+    const stream = Boolean(body.stream);
+    const completionId = `chatcmpl-${crypto.randomUUID()}`;
+    const created = Math.floor(Date.now() / 1000);
+    const modelName = conv.currentModel || conv.cfg.agent;
+
+    let assistantText = "";
+    let thinkingText = "";
+    let firstChunk = true;
+
+    if (stream) {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive"
+      });
+    }
+
+    const writeSseDelta = (delta, finishReason = null) => {
+      const chunk = {
+        id: completionId,
+        object: "chat.completion.chunk",
+        created,
+        model: modelName,
+        choices: [
+          {
+            index: 0,
+            delta,
+            finish_reason: finishReason
+          }
+        ]
+      };
+      res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+    };
+
+    conv.turnHashes = [];
     const events = conv.runtime.runTurn({
       handle: conv.handle,
       text: promptText,
@@ -451,7 +452,7 @@ async function handleChatCompletions(req, res, conv) {
       });
     }
   } catch (err) {
-    if (stream) {
+    if (res.headersSent) {
       res.write(
         `data: ${JSON.stringify({
           error: { message: err.message || String(err), type: "acpr_error_agent" }
@@ -580,7 +581,14 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 401, { error: { message: "Unknown conversation token" } });
         return;
       }
-      await handleChatCompletions(req, res, conv);
+      const body = await readJsonBody(req);
+      if (!conversationsByToken.has(bearer)) {
+        sendJson(res, 401, { error: { message: "Unknown conversation token" } });
+        return;
+      }
+      const turn = conv.pending.then(() => handleChatCompletions(body, res, conv));
+      conv.pending = turn.catch(() => {});
+      await turn;
       return;
     }
 

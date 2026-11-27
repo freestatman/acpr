@@ -139,7 +139,11 @@ rl.on("line", (line) => {
     const answer = mode === "session"
       ? JSON.stringify({ sessionId, prompt: promptText, model: sessionModels.get(sessionId) })
       : `Echo: ${promptText}`;
-    finishPrompt(id, sessionId, answer);
+    if (mode === "slow-echo") {
+      setTimeout(() => finishPrompt(id, sessionId, answer), 300);
+    } else {
+      finishPrompt(id, sessionId, answer);
+    }
     return;
   }
 
