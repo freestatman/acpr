@@ -1,7 +1,9 @@
 test_that("Node bridge honors the chat completions contract with the fake agent", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  test_dir <- withr::local_tempdir()
   withr::local_envvar(c(
     ACPR_TEST_ACPX_RUNTIME = acp_acpx_runtime_path(),
+    ACPR_TEST_RESPONSE_GATE_DIR = test_dir,
     ACPR_BRIDGE_TOKEN = "legacy-injected"
   ))
   runtime_fixture <- normalizePath(testthat::test_path("fixtures", "acpx-registry.mjs"))
@@ -17,9 +19,9 @@ test_that("Node bridge honors the chat completions contract with the fake agent"
       "current",
       ACPR_TEST_URL = info$url,
       ACPR_TEST_TOKEN = info$token,
-      ACPR_TEST_DIR = withr::local_tempdir()
+      ACPR_TEST_DIR = test_dir
     ),
-    timeout = 150000,
+    timeout = 180000,
     error_on_status = FALSE
   )
   expect_equal(result$status, 0L, info = paste(result$stdout, result$stderr))

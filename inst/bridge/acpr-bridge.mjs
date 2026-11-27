@@ -98,6 +98,29 @@ function sendJson(res, status, obj) {
   res.end(payload);
 }
 
+function responseDisconnected(res) {
+  return res.destroyed || res.req.socket.destroyed;
+}
+
+function waitForResponse(res) {
+  return new Promise(resolve => {
+    const socket = res.req.socket;
+    const settle = () => {
+      res.off("finish", settle);
+      res.off("close", settle);
+      socket.off("close", settle);
+      resolve(res.writableFinished);
+    };
+    if (res.writableFinished || responseDisconnected(res)) {
+      settle();
+    } else {
+      res.once("finish", settle);
+      res.once("close", settle);
+      socket.once("close", settle);
+    }
+  });
+}
+
 function extractBearer(req) {
   const auth = req.headers.authorization || "";
   if (auth.startsWith("Bearer ")) {
@@ -155,16 +178,7 @@ function createConversationRuntime(cfg) {
 async function closeConversation(conv) {
   conversationsByToken.delete(conv.token);
   const active = conv.activeTurn;
-  if (active && !active.response.destroyed) {
-    let onClose;
-    const disconnected = new Promise(resolve => {
-      onClose = resolve;
-      active.response.once("close", onClose);
-    });
-    await Promise.race([active.done, disconnected]);
-    active.response.off("close", onClose);
-  }
-  if (active?.response.writableEnded) await active.done;
+  if (active && await waitForResponse(active.response)) await active.settled;
   if (conv.session && !conv.activeTurn) {
     await closeSession(conv, conv.session, "conversation-closed");
   }
@@ -341,7 +355,6 @@ async function handleChatCompletions(body, res, conv) {
 
   let session = committed;
   let promptStarted;
-  const isDisconnected = () => res.destroyed || res.socket?.destroyed;
   try {
     if (!isPrefixMatch) {
       conv.sessionCounter += 1;
@@ -367,11 +380,11 @@ async function handleChatCompletions(body, res, conv) {
         resumed: Boolean(ensureInput.resumeSessionId)
       };
       const status = await conv.runtime.getStatus({ handle: session.handle });
-      session.initialModel = status.models?.currentModelId;
+      session.observedModel = status.models?.currentModelId;
       session.defaultModel = session.resumed && committed?.resumed &&
         session.handle.backendSessionId === committed.handle.backendSessionId
         ? committed.defaultModel
-        : session.initialModel;
+        : session.observedModel;
       if (!committed) conv.session = session;
     }
 
@@ -379,7 +392,7 @@ async function handleChatCompletions(body, res, conv) {
       ? body.model
       : conv.cfg.model;
     const effectiveModel = requestedModel ?? session.defaultModel;
-    const currentModel = session.selectedModel ?? (requestedModel ? undefined : session.initialModel);
+    const currentModel = session.selectedModel ?? (requestedModel ? undefined : session.observedModel);
     if (effectiveModel && effectiveModel !== currentModel) {
       await conv.runtime.setModel({
         handle: session.handle,
@@ -398,7 +411,7 @@ async function handleChatCompletions(body, res, conv) {
     let firstChunk = true;
 
     const writeSseDelta = (delta, finishReason = null) => {
-      if (isDisconnected()) return;
+      if (responseDisconnected(res)) return;
       if (!res.headersSent) {
         res.writeHead(200, {
           "Content-Type": "text/event-stream",
@@ -432,7 +445,7 @@ async function handleChatCompletions(body, res, conv) {
       requestId: crypto.randomUUID(),
       timeoutMs: conv.cfg.timeoutMs || undefined,
       assertActive() {
-        if (isDisconnected()) throw new Error("Chat client disconnected");
+        if (responseDisconnected(res)) throw new Error("Chat client disconnected");
       }
     });
 
@@ -444,9 +457,14 @@ async function handleChatCompletions(body, res, conv) {
     }, error => error);
 
     const setupError = await promptStarted;
-    if (!setupError && !requestedModel && !isDisconnected()) {
+    if (!setupError && !requestedModel && !responseDisconnected(res)) {
       const status = await conv.runtime.getStatus({ handle: session.handle });
-      modelName = status.models?.currentModelId || conv.cfg.agent;
+      const observedModel = status.models?.currentModelId;
+      modelName = observedModel || conv.cfg.agent;
+      if (observedModel && !session.selectedModel) {
+        session.observedModel = observedModel;
+        session.defaultModel = observedModel;
+      }
     }
 
     for await (const ev of turn.events) {
@@ -487,7 +505,7 @@ async function handleChatCompletions(body, res, conv) {
     if (result.status !== "completed") {
       throw new Error(result.error?.message || "ACP turn cancelled");
     }
-    if (isDisconnected()) throw new Error("Chat client disconnected");
+    if (responseDisconnected(res)) throw new Error("Chat client disconnected");
 
     if (stream) {
       if (firstChunk) {
@@ -519,6 +537,8 @@ async function handleChatCompletions(body, res, conv) {
       });
     }
 
+    if (!await waitForResponse(res)) throw new Error("Chat client disconnected");
+
     session.hashes = [
       ...priorHashes,
       hashMessage("user", latestUser.text),
@@ -527,27 +547,30 @@ async function handleChatCompletions(body, res, conv) {
 
     if (session !== conv.session) {
       conv.session = session;
-      await closeSession(conv, committed, "history-diverged", session);
+      return () => closeSession(conv, committed, "history-diverged", session);
     }
   } catch (err) {
     const setupError = (await promptStarted) ?? err;
+    let retire;
     if (session && isStaleModelConnection(setupError)) {
-      await closeSession(conv, session, "stale-model-connection");
+      retire = () => closeSession(conv, session, "stale-model-connection");
     } else if (session && !session.resumed && confirmsSessionLoss(setupError, session.handle.backendSessionId)) {
-      await closeSession(conv, session, "session-lost");
       if (conv.session === session) conv.session = null;
+      retire = () => closeSession(conv, session, "session-lost");
     } else if (session !== conv.session) {
-      await closeSession(conv, session, "replacement-failed", conv.session);
+      retire = () => closeSession(conv, session, "replacement-failed", committed);
     }
-    if (isDisconnected()) return;
-    const error = session?.resumed && session.hashes.length === 0
-      ? { ...restartError, message: `${err.message || String(err)}. ${restartError.message}` }
-      : { message: err.message || String(err), type: "acpr_error_agent" };
-    if (res.headersSent) {
-      res.destroy();
-    } else {
-      sendJson(res, 500, { error });
+    if (!responseDisconnected(res)) {
+      const error = session?.resumed && session.hashes.length === 0
+        ? { ...restartError, message: `${err.message || String(err)}. ${restartError.message}` }
+        : { message: err.message || String(err), type: "acpr_error_agent" };
+      if (res.headersSent) {
+        res.destroy();
+      } else {
+        sendJson(res, 500, { error });
+      }
     }
+    return retire;
   }
 }
 
@@ -677,15 +700,16 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const turn = conv.pending.then(() => {
-        if (res.destroyed) return;
+        if (responseDisconnected(res)) return;
         if (!conversationsByToken.has(bearer)) {
           sendJson(res, 401, { error: { message: "Conversation is closed" } });
           return;
         }
-        const active = handleChatCompletions(body, res, conv).finally(() => {
+        const settled = handleChatCompletions(body, res, conv);
+        const active = settled.then(retire => retire?.()).finally(() => {
           conv.activeTurn = null;
         });
-        conv.activeTurn = { response: res, done: active.catch(() => {}) };
+        conv.activeTurn = { response: res, settled: settled.catch(() => {}), done: active.catch(() => {}) };
         return active;
       });
       conv.pending = turn.catch(() => {});

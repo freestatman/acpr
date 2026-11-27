@@ -68,6 +68,19 @@ async function waitForConversationCount(expected) {
   }
 }
 
+function completionRequest(url, token, messages, stream, connection, headers = []) {
+  const body = JSON.stringify({ messages, stream });
+  return [
+    "POST /v1/chat/completions HTTP/1.1",
+    `Host: ${url.host}`,
+    `Authorization: Bearer ${token}`,
+    `Connection: ${connection}`,
+    "Content-Type: application/json",
+    `Content-Length: ${Buffer.byteLength(body)}`,
+    ...headers, "", body
+  ].join("\r\n");
+}
+
 async function enqueue(t, chat, messages, stream = false) {
   const marker = await conversation(t, "gated-echo");
   const url = new URL(process.env.ACPR_TEST_URL);
@@ -81,20 +94,8 @@ async function enqueue(t, chat, messages, stream = false) {
   });
   closed.catch(() => {});
 
-  function completionRequest(token, messages, stream, connection) {
-    const body = JSON.stringify({ messages, stream });
-    return [
-      "POST /v1/chat/completions HTTP/1.1",
-      `Host: ${url.host}`,
-      `Authorization: Bearer ${token}`,
-      `Connection: ${connection}`,
-      "Content-Type: application/json",
-      `Content-Length: ${Buffer.byteLength(body)}`,
-      "", body
-    ].join("\r\n");
-  }
-  socket.write(completionRequest(chat.token, messages, stream, "keep-alive") +
-    completionRequest(marker.token, [message("user", "Signal queue barrier")], false, "close"));
+  socket.write(completionRequest(url, chat.token, messages, stream, "keep-alive") +
+    completionRequest(url, marker.token, [message("user", "Signal queue barrier")], false, "close"));
 
   const deadline = Date.now() + 10000;
   while (!existsSync(path.join(marker.cwd, "queue-barrier"))) {
@@ -344,33 +345,44 @@ for (const configured of [true, false]) {
   });
 }
 
+async function completionAnswerForModel(response, stream, model) {
+  if (!stream) {
+    const completion = await json(response);
+    assert.equal(completion.model, model);
+    return completion.choices[0].message.content;
+  }
+  assert.equal(response.status, 200);
+  const frames = (await response.text()).split("\n\n");
+  assert.equal(frames.pop(), "");
+  assert.equal(frames.pop(), "data: [DONE]");
+  const chunks = frames.map(frame => JSON.parse(frame.slice(6)));
+  for (const chunk of chunks) assert.equal(chunk.model, model);
+  return chunks.map(chunk => chunk.choices[0].delta.content ?? "").join("");
+}
+
 for (const stream of [false, true]) {
-  test(`a reloaded adapter's default model is reported in ${stream ? "SSE" : "JSON"}`, async (t) => {
+  test(`a reloaded adapter's default model is reported and restored in ${stream ? "SSE" : "JSON"}`, async (t) => {
     const chat = await conversation(t, "model-reload");
     const first = message("user", "Disconnect after this turn");
     const start = await sessionReply(chat, [first]);
     assert.equal(start.model, "model-a");
     await waitForAgentExit(chat);
 
-    const response = await chat.complete([first, start.assistant, message("user", "Continue")], stream);
-    let answer;
-    if (stream) {
-      assert.equal(response.status, 200);
-      const frames = (await response.text()).split("\n\n");
-      assert.equal(frames.pop(), "");
-      assert.equal(frames.pop(), "data: [DONE]");
-      const chunks = frames.map(frame => JSON.parse(frame.slice(6)));
-      for (const chunk of chunks) assert.equal(chunk.model, "model-b");
-      answer = chunks.map(chunk => chunk.choices[0].delta.content ?? "").join("");
-    } else {
-      const completion = await json(response);
-      assert.equal(completion.model, "model-b");
-      answer = completion.choices[0].message.content;
-    }
+    const history = [first, start.assistant, message("user", "Continue")];
+    const answer = await completionAnswerForModel(await chat.complete(history, stream), stream, "model-b");
     const reply = JSON.parse(answer);
     assert.equal(reply.model, "model-b");
     assert.equal(reply.sessionId, start.sessionId);
     assert.equal(reply.prompt, "Continue");
+
+    history.push(message("assistant", answer), message("user", "Override"));
+    const override = await sessionReply(chat, history, "model-a");
+    assert.equal(override.model, "model-a");
+    history.push(override.assistant, message("user", "Restore"));
+    const restored = JSON.parse(await completionAnswerForModel(await chat.complete(history, stream), stream, "model-b"));
+    assert.equal(restored.sessionId, start.sessionId);
+    assert.equal(restored.prompt, "Restore");
+    assert.equal(restored.model, "model-b");
   });
 }
 
@@ -625,6 +637,41 @@ for (const [stream, fork] of [[false, false], [true, false], [false, true], [tru
   });
 }
 
+for (const stream of [false, true]) {
+  const format = stream ? "sse" : "json";
+  test(`a ${format.toUpperCase()} response closed after end and before finish stays uncommitted`, async (t) => {
+    const held = await conversation(t, "gated-echo");
+    const chat = await conversation(t, "session", { resumeSessionId: "existing-session" });
+    const first = message("user", "First");
+    const start = await sessionReply(chat, [first]);
+    const history = [first, start.assistant];
+    const url = new URL(process.env.ACPR_TEST_URL);
+    const socket = createConnection({ host: url.hostname, port: Number(url.port) });
+    try {
+      socket.write(completionRequest(url, held.token, [first], true, "keep-alive") +
+        completionRequest(url, chat.token, [...history, message("user", "Unflushed")], stream, "close", [
+          `X-ACPR-Test-Response-Gate: ${format}`
+        ]));
+      const pending = path.join(process.env.ACPR_TEST_DIR, `${format}-response-pending`);
+      const deadline = Date.now() + 10000;
+      while (!existsSync(pending)) {
+        assert.ok(Date.now() < deadline, "Response did not end behind the held response");
+        await delay(20);
+      }
+      const disconnected = once(socket, "close");
+      socket.destroy();
+      await disconnected;
+
+      const response = await chat.complete([...history, message("user", "Retry")], stream);
+      assert.equal(response.status, 500);
+      assert.equal((await response.json()).error.code, "acpr_restart_required");
+    } finally {
+      socket.destroy();
+      await held.release();
+    }
+  });
+}
+
 test("overlapping completions commit in order", async (t) => {
   const chat = await conversation(t, "gated-echo");
   const first = message("user", "First");
@@ -653,6 +700,35 @@ test("closing a conversation skips queued prompts and lets the active stream fin
   assert.equal((await closed).deleted, true);
   assert.equal(existsSync(chat.cwd), false);
 });
+
+for (const failed of [false, true]) {
+  test(`DELETE interrupts stalled retirement after a ${failed ? "failed" : "successful"} fork`, { timeout: 15000 }, async (t) => {
+    const chat = await conversation(t, "stalled-retirement", { cwdIsTemp: true });
+    const first = message("user", "First");
+    const start = await sessionReply(chat, [first]);
+    const fork = [message("system", "New instructions"), first, start.assistant];
+    if (failed) {
+      const response = await chat.complete([...fork, message("user", "Fail this turn")]);
+      assert.equal(response.status, 500);
+      assert.match((await response.json()).error.message, /Simulated fake agent error/);
+    } else {
+      const reply = await sessionReply(chat, [...fork, message("user", "Continue")]);
+      assert.notEqual(reply.sessionId, start.sessionId);
+    }
+
+    const marker = path.join(chat.cwd, "retirement-held");
+    const deadline = Date.now() + 10000;
+    while (!existsSync(marker)) {
+      assert.ok(Date.now() < deadline, "Agent did not receive the retirement request");
+      await delay(20);
+    }
+    const { sessionId, pid } = JSON.parse(await readFile(marker, "utf8"));
+    assert.equal(sessionId === start.sessionId, !failed);
+    assert.equal((await chat.close()).deleted, true);
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    assert.equal(existsSync(chat.cwd), false);
+  });
+}
 
 for (const closeFirst of [false, true]) {
   test(`close cleans up a stalled turn when the client disconnects ${closeFirst ? "after" : "before"} DELETE`,

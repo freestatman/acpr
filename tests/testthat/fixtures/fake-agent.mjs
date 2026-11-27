@@ -8,9 +8,10 @@ const mode = process.env.FAKE_AGENT_MODE || "echo";
 const configModel = mode === "ended-session" || mode === "evicted-session";
 const changesModelOnLoad = mode === "model-reload";
 const reportsSession = configModel || [
-  "session", "local-session", "missing-session", "shared-session", "ambiguous-session", "gated-model", "model-reload"
+  "session", "local-session", "missing-session", "shared-session", "ambiguous-session", "gated-model",
+  "model-reload", "stalled-retirement"
 ].includes(mode);
-const canCloseSession = configModel || mode === "shared-session";
+const canCloseSession = configModel || mode === "shared-session" || mode === "stalled-retirement";
 const models = ["default", "model-a", "model-b"];
 if (process.env.ACPR_BRIDGE_TOKEN) models.push("control-token-present");
 const initialModel = changesModelOnLoad || mode === "gated-model" ? "model-a" : "default";
@@ -159,6 +160,12 @@ rl.on("line", (line) => {
   }
 
   if (method === "session/close" && canCloseSession) {
+    if (mode === "stalled-retirement") {
+      writeFileSync(path.join(process.cwd(), "retirement-held"), JSON.stringify({
+        sessionId: params.sessionId, pid: process.pid
+      }));
+      return;
+    }
     writeFileSync(closedSession, params.sessionId);
     send({ jsonrpc: "2.0", id, result: {} });
     return;
