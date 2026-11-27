@@ -186,6 +186,72 @@ test_that("bridge recovery is classed when an acpx file disappears during resolu
   expect_error(acp_acpx_runtime_path(), "acp_uninstall\\(\\)", class = "acpr_error_not_installed")
 })
 
+test_that("bridge startup replaces inherited runtime and control settings", {
+  node_version <- acp_node_version()
+  skip_if(is.null(node_version) || node_version < acp_min_node_version(), "Requires a supported Node.js")
+  package_dir <- withr::local_tempdir()
+  dist <- file.path(package_dir, "dist")
+  dir.create(dist)
+  cli <- file.path(dist, "cli.js")
+  runtime <- file.path(dist, "runtime.js")
+  file.create(cli, runtime)
+  write_test_acpx_manifest(package_dir)
+  withr::local_options(acpr.acpx_path = cli)
+  withr::local_envvar(
+    ACPR_ACPX_RUNTIME = file.path(dist, "parent-runtime.js"),
+    ACPR_BRIDGE_TOKEN = "parent-token",
+    ACPR_BRIDGE_PORT = "invalid"
+  )
+
+  bridge <- AcpBridge$new()
+  on.exit(bridge$stop(), add = TRUE)
+  info <- bridge$start()
+  expect_gt(info$port, 0L)
+  expect_true(bridge$request("GET", "/health")$ok)
+
+  req <- httr2::request(paste0(info$url, "/health"))
+  req <- httr2::req_headers(req, Authorization = "Bearer parent-token")
+  req <- httr2::req_error(req, is_error = function(resp) FALSE)
+  expect_identical(httr2::resp_status(httr2::req_perform(req)), 401L)
+})
+
+test_that("bridge startup gives managed recovery for runtime import failures", {
+  node_version <- acp_node_version()
+  skip_if(is.null(node_version) || node_version < acp_min_node_version(), "Requires a supported Node.js")
+  package_dir <- withr::local_tempdir()
+  dist <- file.path(package_dir, "dist")
+  dir.create(dist)
+  cli <- file.path(dist, "cli.js")
+  runtime <- file.path(dist, "runtime.js")
+  file.create(cli, runtime)
+  write_test_acpx_manifest(package_dir)
+  withr::local_options(acpr.acpx_path = cli)
+  bridge <- AcpBridge$new()
+  on.exit(bridge$stop(), add = TRUE)
+
+  script <- acp_bridge_script()
+  remove_runtime <- TRUE
+  testthat::local_mocked_bindings(
+    acp_managed_bin = function() cli,
+    acp_bridge_script = function() {
+      if (remove_runtime) unlink(runtime)
+      script
+    }
+  )
+  reinstall <- "acp_uninstall\\(\\).*acp_install\\(\\)"
+  expect_error(bridge$start(), reinstall, class = "acpr_error_not_installed")
+
+  remove_runtime <- FALSE
+  writeLines('import "./missing-dependency.js";', runtime)
+  err <- expect_error(bridge$start(), reinstall, class = "acpr_error_not_installed")
+  expect_match(conditionMessage(err), "missing-dependency.js", fixed = TRUE)
+  expect_false(bridge$is_alive())
+
+  script <- file.path(package_dir, "no-handshake.mjs")
+  writeLines('process.stderr.write("Startup failed\\n", () => process.exit(2));', script)
+  expect_error(bridge$start(), "Startup failed", class = "acpr_error_agent")
+})
+
 test_that("Unix npm symlinks resolve to the runtime beside cli.js", {
   skip_on_os("windows")
   prefix <- withr::local_tempdir()

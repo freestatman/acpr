@@ -109,23 +109,32 @@ acp_runtime_for_launcher <- function(bin) {
   }
 }
 
-acp_acpx_runtime_path <- function(call = rlang::caller_env()) {
-  bin <- acp_path(error = TRUE, call = call)
+acp_acpx_runtime_path <- function(call = rlang::caller_env(), bin = acp_path(error = TRUE, call = call)) {
   runtime <- acp_runtime_for_launcher(bin)
   if (!is.null(runtime)) {
     return(runtime)
   }
 
+  acp_abort_runtime(bin, call = call)
+}
+
+acp_abort_runtime <- function(bin, call, runtime = NULL, detail = "") {
   managed <- acp_managed_bin()
+  managed_runtime <- if (nzchar(managed)) acp_runtime_for_launcher(managed)
   managed_hint <- if (!nzchar(managed)) {
     "Install the managed copy with {.fn acp_install}."
-  } else if (is.null(acp_runtime_for_launcher(managed))) {
+  } else if (is.null(managed_runtime) || identical(runtime, managed_runtime)) {
     "Recreate the managed copy with {.fn acp_uninstall} followed by {.fn acp_install}."
   }
 
   acpr_abort(
     c(
-      "Could not locate {.code acpx/dist/runtime.js} for the launcher at {.path {bin}}.",
+      if (is.null(runtime)) {
+        "Could not locate {.code acpx/dist/runtime.js} for the launcher at {.path {bin}}."
+      } else {
+        "Could not load {.path {runtime}} for the launcher at {.path {bin}}."
+      },
+      if (nzchar(detail)) c(x = "{detail}"),
       i = "Repair the selected installation or point the override directly to its {.file cli.js}.",
       if (!is.null(managed_hint)) c(i = managed_hint),
       i = "To select the managed copy, clear any {.code acpr.acpx_path} option and {.envvar ACPR_ACPX} environment variable."
@@ -174,16 +183,22 @@ AcpBridge <- R6::R6Class(
 
       check_node_version(call = call)
       node <- acp_node_path()
-      runtime_js <- acp_acpx_runtime_path(call = call)
+      bin <- acp_path(error = TRUE, call = call)
+      runtime_js <- acp_acpx_runtime_path(call = call, bin = bin)
       script <- acp_bridge_script()
       token <- acp_random_token()
 
-      env <- c(
-        Sys.getenv(),
+      overrides <- c(
         ACPR_ACPX_RUNTIME = runtime_js,
         ACPR_BRIDGE_TOKEN = token,
         ACPR_BRIDGE_PORT = "0"
       )
+      env <- Sys.getenv()
+      env_names <- names(env)
+      if (.Platform$OS.type == "windows") {
+        env_names <- toupper(env_names)
+      }
+      env <- c(env[!env_names %in% names(overrides)], overrides)
 
       proc <- processx::process$new(
         command = node,
@@ -197,28 +212,33 @@ AcpBridge <- R6::R6Class(
       handshake <- NULL
       deadline <- proc.time()[["elapsed"]] + 10
       while (proc.time()[["elapsed"]] < deadline) {
+        alive <- proc$is_alive()
         lines <- proc$read_output_lines()
         if (length(lines) > 0L) {
           for (ln in lines) {
             parsed <- tryCatch(jsonlite::fromJSON(ln), error = function(e) NULL)
-            if (is.list(parsed) && !is.null(parsed$port)) {
+            if (is.list(parsed) && (!is.null(parsed$port) || is.character(parsed$runtimeLoadError))) {
               handshake <- parsed
               break
             }
           }
           if (!is.null(handshake)) break
         }
-        if (!proc$is_alive()) break
+        if (!alive) break
         Sys.sleep(0.05)
       }
 
+      if (is.character(handshake$runtimeLoadError)) {
+        try(proc$kill(), silent = TRUE)
+        acp_abort_runtime(bin, call = call, runtime = runtime_js, detail = handshake$runtimeLoadError)
+      }
       if (is.null(handshake)) {
-        err_out <- paste(proc$read_all_error_lines(), collapse = "\n")
+        err_out <- trimws(paste(proc$read_error_lines(), collapse = "\n"))
         try(proc$kill(), silent = TRUE)
         acpr_abort(
           c(
             "Failed to start the local {.pkg acpr} Node bridge.",
-            if (nzchar(trimws(err_out))) c(x = "{trimws(err_out)}"),
+            if (nzchar(err_out)) c(x = "{err_out}"),
             i = "Run {.fn acp_sitrep} to verify Node.js and {.code acpx}."
           ),
           class = "acpr_error_agent",

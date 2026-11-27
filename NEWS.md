@@ -6,5 +6,5 @@
   the managed copy and then `PATH`. For a custom wrapper, point the override
   directly to the installation's `cli.js`. To switch to the managed copy, clear
   both overrides. Run `acp_install()` if the managed copy is absent. If its
-  launcher remains but the runtime is missing, run `acp_uninstall()` followed
-  by `acp_install()`.
+  launcher remains but the runtime is missing or fails to load, run
+  `acp_uninstall()` followed by `acp_install()`.

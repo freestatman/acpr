@@ -10,12 +10,14 @@ const CONTROL_TOKEN = process.env.ACPR_BRIDGE_TOKEN || crypto.randomBytes(24).to
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.ACPR_BRIDGE_PORT || 0);
 
-if (!ACPX_RUNTIME_PATH || !fs.existsSync(ACPX_RUNTIME_PATH)) {
-  process.stderr.write(`ACPR_ACPX_RUNTIME not found: ${ACPX_RUNTIME_PATH || "(unset)"}\n`);
+let runtimeMod;
+try {
+  runtimeMod = await import(pathToFileURL(ACPX_RUNTIME_PATH).href);
+} catch (err) {
+  fs.writeSync(1, JSON.stringify({ runtimeLoadError: String(err) }) + "\n");
   process.exit(2);
 }
 
-const runtimeMod = await import(pathToFileURL(ACPX_RUNTIME_PATH).href);
 const { createAcpRuntime, createAgentRegistry, inspectAgentModels } = runtimeMod;
 
 class MemorySessionStore {
