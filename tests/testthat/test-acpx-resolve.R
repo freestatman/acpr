@@ -42,6 +42,16 @@ write_test_acpx_manifest <- function(package_dir, name = "acpx", bin = "dist/cli
   )
 }
 
+write_test_managed_launcher <- function(modules, cli) {
+  bin_dir <- file.path(modules, ".bin")
+  dir.create(bin_dir)
+  if (.Platform$OS.type == "windows") {
+    write_test_npm_shim(file.path(bin_dir, "acpx.cmd"), "..\\acpx\\dist\\cli.js")
+  } else {
+    stopifnot(file.symlink(cli, file.path(bin_dir, "acpx")))
+  }
+}
+
 test_that("a global Windows npm shim selects its aliased acpx runtime", {
   prefix <- file.path(withr::local_tempdir(), ".bin")
   shim <- file.path(prefix, "acpx.cmd")
@@ -52,11 +62,13 @@ test_that("a global Windows npm shim selects its aliased acpx runtime", {
   dir.create(dirname(decoy), recursive = TRUE)
   file.create(cli, runtime, decoy)
   write_test_acpx_manifest(file.path(prefix, "node_modules", "pinned-acpx"))
-  file.copy(testthat::test_path("fixtures", "npm-acpx.cmd"), shim)
   withr::local_options(acpr.acpx_path = shim)
   testthat::local_mocked_bindings(acp_managed_bin = function() "")
 
-  expect_identical(acp_acpx_runtime_path(), normalizePath(runtime, winslash = "/"))
+  for (fixture in c("npm-acpx.cmd", "npm-acpx-cmd-shim-9.0.2.cmd")) {
+    file.copy(testthat::test_path("fixtures", fixture), shim, overwrite = TRUE)
+    expect_identical(acp_acpx_runtime_path(), normalizePath(runtime, winslash = "/"))
+  }
 
   unlink(cli)
   expect_error(acp_acpx_runtime_path(), class = "acpr_error_not_installed")
@@ -130,8 +142,48 @@ test_that("a selected CLI and runtime must match the acpx package declarations",
   expect_error(acp_acpx_runtime_path(), class = "acpr_error_not_installed")
   write_test_acpx_manifest(package_dir, bin = "dist/wrapper.js")
   expect_error(acp_acpx_runtime_path(), class = "acpr_error_not_installed")
+  write_test_acpx_manifest(package_dir, bin = "./dist/cli.js")
+  expect_error(acp_acpx_runtime_path(), class = "acpr_error_not_installed")
   write_test_acpx_manifest(package_dir, runtime = "./dist/custom.js")
   expect_error(acp_acpx_runtime_path(), class = "acpr_error_not_installed")
+})
+
+test_that("bridge recovery is classed when an acpx file disappears during resolution", {
+  prefix <- normalizePath(withr::local_tempdir(), winslash = "/")
+  package_dir <- file.path(prefix, "pinned-acpx")
+  dist <- file.path(package_dir, "dist")
+  dir.create(dist, recursive = TRUE)
+  cli <- file.path(dist, "cli.js")
+  runtime <- file.path(dist, "runtime.js")
+  manifest <- file.path(package_dir, "package.json")
+  shim <- file.path(prefix, "acpx.cmd")
+  write_test_npm_shim(shim, "pinned-acpx\\dist\\cli.js")
+
+  managed <- ""
+  is_valid_file <- acp_is_valid_file
+  testthat::local_mocked_bindings(
+    acp_managed_bin = function() managed,
+    acp_is_valid_file = function(path) {
+      valid <- is_valid_file(path)
+      if (valid && identical(path, disappearing)) unlink(path)
+      valid
+    }
+  )
+  withr::local_options(acpr.acpx_path = shim)
+
+  for (disappearing in c(cli, manifest, runtime)) {
+    file.create(cli, runtime)
+    write_test_acpx_manifest(package_dir)
+    expect_error(acp_acpx_runtime_path(), "acp_install\\(\\)", class = "acpr_error_not_installed")
+  }
+
+  file.create(runtime)
+  managed <- shim
+  disappearing <- runtime
+  override <- file.path(prefix, "wrapper")
+  file.create(override)
+  withr::local_options(acpr.acpx_path = override)
+  expect_error(acp_acpx_runtime_path(), "acp_uninstall\\(\\)", class = "acpr_error_not_installed")
 })
 
 test_that("Unix npm symlinks resolve to the runtime beside cli.js", {
@@ -157,13 +209,20 @@ test_that("Unix npm symlinks resolve to the runtime beside cli.js", {
 })
 
 test_that("the bridge uses the selected CLI even when a managed runtime exists", {
-  managed <- file.path(withr::local_tempdir(), "node_modules", "acpx")
+  modules <- file.path(withr::local_tempdir(), "node_modules")
+  managed <- file.path(modules, "acpx")
   managed_dist <- file.path(managed, "dist")
   managed_cli <- file.path(managed_dist, "cli.js")
+  managed_runtime <- file.path(managed_dist, "runtime.js")
   dir.create(managed_dist, recursive = TRUE)
-  file.create(managed_cli, file.path(managed_dist, "runtime.js"))
+  file.create(managed_cli, managed_runtime)
   write_test_acpx_manifest(managed)
-  testthat::local_mocked_bindings(acp_managed_bin = function() managed_cli)
+  write_test_managed_launcher(modules, managed_cli)
+  testthat::local_mocked_bindings(acp_managed_dir = function() dirname(modules))
+  withr::local_options(acpr.acpx_path = NULL)
+  withr::local_envvar(ACPR_ACPX = "")
+
+  expect_identical(acp_acpx_runtime_path(), normalizePath(managed_runtime, winslash = "/"))
 
   package_dir <- withr::local_tempdir()
   dist <- file.path(package_dir, "dist")
@@ -207,8 +266,6 @@ test_that("launcher classification follows case-insensitive filesystem lookup", 
 
 test_that("clearing broken CLI overrides selects the managed runtime", {
   modules <- file.path(withr::local_tempdir(), "node_modules")
-  bin <- if (.Platform$OS.type == "windows") "acpx.cmd" else "acpx"
-  shim <- file.path(modules, ".bin", bin)
   runtime <- file.path(modules, "acpx", "dist", "runtime.js")
   cli <- file.path(dirname(runtime), "cli.js")
   override <- file.path(withr::local_tempdir(), "acpx.cmd")
@@ -220,15 +277,10 @@ test_that("clearing broken CLI overrides selects the managed runtime", {
   withr::local_options(acpr.acpx_path = NULL)
   withr::local_envvar(ACPR_ACPX = "")
   expect_error(acp_acpx_runtime_path(), "acp_install\\(\\)", class = "acpr_error_not_installed")
-  dir.create(dirname(shim), recursive = TRUE)
   dir.create(dirname(runtime), recursive = TRUE)
   file.create(cli)
   write_test_acpx_manifest(file.path(modules, "acpx"))
-  if (.Platform$OS.type == "windows") {
-    write_test_npm_shim(shim, "..\\acpx\\dist\\cli.js")
-  } else {
-    stopifnot(file.symlink(cli, shim))
-  }
+  write_test_managed_launcher(modules, cli)
   reinstall <- "acp_uninstall\\(\\).*acp_install\\(\\)"
   expect_error(acp_acpx_runtime_path(), reinstall, class = "acpr_error_not_installed")
   withr::local_options(acpr.acpx_path = override)

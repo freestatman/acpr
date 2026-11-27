@@ -56,12 +56,22 @@ acp_npm_cmd_target <- function(path) {
   file.path(dirname(path.expand(path)), chartr("\\", "/", target))
 }
 
-acp_runtime_for_launcher <- function(bin) {
-  cli <- if (grepl("[.][cC][mM][dD]$", bin)) acp_npm_cmd_target(bin) else bin
-  if (!acp_is_valid_file(cli)) {
+acp_normalize_runtime_file <- function(path) {
+  if (!acp_is_valid_file(path)) {
     return(NULL)
   }
-  cli <- normalizePath(cli, winslash = "/", mustWork = TRUE)
+  tryCatch(
+    normalizePath(path, winslash = "/", mustWork = TRUE),
+    error = function(e) NULL
+  )
+}
+
+acp_runtime_for_launcher <- function(bin) {
+  cli <- if (grepl("[.][cC][mM][dD]$", bin)) acp_npm_cmd_target(bin) else bin
+  cli <- acp_normalize_runtime_file(cli)
+  if (is.null(cli)) {
+    return(NULL)
+  }
   dist <- dirname(cli)
   if (!acp_path_component_matches(cli, "cli.js") ||
       !acp_path_component_matches(dist, "dist")) {
@@ -69,12 +79,8 @@ acp_runtime_for_launcher <- function(bin) {
   }
 
   package_dir <- dirname(dist)
-  manifest_path <- file.path(package_dir, "package.json")
-  if (!acp_is_valid_file(manifest_path)) {
-    return(NULL)
-  }
-  manifest_path <- normalizePath(manifest_path, winslash = "/", mustWork = TRUE)
-  if (!identical(dirname(manifest_path), package_dir)) {
+  manifest_path <- acp_normalize_runtime_file(file.path(package_dir, "package.json"))
+  if (is.null(manifest_path) || !identical(dirname(manifest_path), package_dir)) {
     return(NULL)
   }
   manifest <- tryCatch(
@@ -92,18 +98,13 @@ acp_runtime_for_launcher <- function(bin) {
       !is.list(exports) || anyDuplicated(names(exports))) {
     return(NULL)
   }
-  entry <- entries[["acpx"]]
-  if ((!identical(entry, "dist/cli.js") && !identical(entry, "./dist/cli.js")) ||
+  if (!identical(entries[["acpx"]], "dist/cli.js") ||
       !identical(exports[["./runtime"]], "./dist/runtime.js")) {
     return(NULL)
   }
 
-  runtime <- file.path(dist, "runtime.js")
-  if (!acp_is_valid_file(runtime)) {
-    return(NULL)
-  }
-  runtime <- normalizePath(runtime, winslash = "/", mustWork = TRUE)
-  if (identical(dirname(runtime), dist)) {
+  runtime <- acp_normalize_runtime_file(file.path(dist, "runtime.js"))
+  if (!is.null(runtime) && identical(dirname(runtime), dist)) {
     runtime
   }
 }
