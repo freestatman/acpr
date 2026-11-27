@@ -175,6 +175,7 @@ function createConversationRuntime(cfg) {
     overrides[agentName] = cfg.agentCommand;
   }
   const agentRegistry = createAgentRegistry({ overrides });
+  const adapterId = cfg.agentCommand ? undefined : agentRegistry.inspect(agentName)?.id;
   const sessionStore = new MemorySessionStore();
 
   const runtime = createAcpRuntime({
@@ -189,7 +190,7 @@ function createConversationRuntime(cfg) {
     ...agentEnvironmentOptions(cfg.agent, cfg.agentEnv)
   });
 
-  return { runtime, agentName, sessionStore };
+  return { runtime, agentName, adapterId, sessionStore };
 }
 
 async function closeConversation(conv) {
@@ -343,7 +344,7 @@ async function startConversationSession(conv, systemPrompt, original) {
     cwd: conv.cfg.cwd,
     resumeSessionId
   };
-  if (!resumeSessionId && conv.agentName === "claude" && systemPrompt) {
+  if (!resumeSessionId && conv.adapterId === "claude" && systemPrompt) {
     ensureInput.sessionOptions = {
       systemPrompt: { mode: "replace", text: systemPrompt }
     };
@@ -463,7 +464,7 @@ async function handleChatCompletions(req, res, conv, original) {
 
   const stream = Boolean(body.stream);
   const promptText = isPrefixMatch ? latestUser.text : buildTranscriptPrompt(
-    conv.agentName === "claude" && !session.borrowed ? "" : systemPrompt,
+    conv.adapterId === "claude" && !session.borrowed ? "" : systemPrompt,
     priorMessages,
     latestUser.text
   );
@@ -557,7 +558,7 @@ async function handleChatCompletions(req, res, conv, original) {
     const before = statusBefore.usage?.perRequest ?? {};
     const after = statusAfter.usage?.perRequest ?? {};
     const usageKey = Object.keys(after).find((key) => !Object.hasOwn(before, key));
-    const usage = completionUsage(usageKey === undefined ? undefined : after[usageKey], conv.cfg.agent);
+    const usage = completionUsage(usageKey === undefined ? undefined : after[usageKey], conv.adapterId);
     session.systemPrompt = systemPrompt;
     session.turnHashes = [
       ...priorHashes,

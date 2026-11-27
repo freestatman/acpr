@@ -558,35 +558,63 @@ test_that("a disconnected divergent stream preserves the original native session
   expect_identical(as.character(chat$chat("recall")), "first")
 })
 
-test_that("divergent JSON and SSE responses finish before retiring their original session", {
+test_that("pre-finish JSON and SSE disconnects preserve the original session", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  acp_bridge_stop()
   on.exit(acp_bridge_stop(), add = TRUE)
   fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  shim <- normalizePath(testthat::test_path("fixtures", "bridge-runtime.mjs"))
+  gate <- file.path(withr::local_tempdir(), "response-gated")
+  withr::local_envvar(c(ACPR_TEST_REAL_RUNTIME = acp_acpx_runtime_path(), ACPR_TEST_RESPONSE_GATE = gate))
+  local_mocked_bindings(acp_acpx_runtime_path = function(...) shim)
+  info <- acp_bridge_start()
   for (streaming in c(FALSE, TRUE)) {
+    unlink(gate)
     events <- file.path(withr::local_tempdir(), "session-events")
-    release <- file.path(dirname(events), "complete-close")
-    chat <- chat_acp(I(c("node", fixture, "--resume", events, "--complete-close-on", release)), echo = "none")
+    conv <- acp_bridge_request("POST", "/v1/conversations", body = list(
+      agentCommand = list("node", fixture, "--resume", events),
+      cwd = dirname(events)
+    ))
+    chat <- ellmer::chat_openai_compatible(
+      base_url = paste0(info$url, "/v1"), model = "acpr/default",
+      credentials = function() conv$token, echo = "none"
+    )
     chat$chat("first")
-    original <- Filter(function(event) identical(event$prompt, "first"), read_adapter_events(events))
-    original_id <- original[[1L]]$sessionId
-    chat$set_system_prompt("Revised instructions")
-    reply <- if (streaming) {
-      paste0(coro::collect(chat$stream("replacement")), collapse = "")
-    } else {
-      as.character(chat$chat("replacement"))
+    body <- jsonlite::toJSON(list(stream = streaming, messages = list(
+      list(role = "system", content = "Revised instructions"),
+      list(role = "user", content = "first"),
+      list(role = "assistant", content = "Echo: first"),
+      list(role = "user", content = "replacement")
+    )), auto_unbox = TRUE)
+    headers <- c(
+      "POST /v1/chat/completions HTTP/1.1",
+      "Host: 127.0.0.1",
+      paste("Authorization: Bearer", conv$token),
+      "Content-Type: application/json",
+      paste("Content-Length:", nchar(body, type = "bytes")),
+      "X-ACPR-Test-Hold-Response: 1", "", ""
+    )
+    socket <- socketConnection("127.0.0.1", port = info$port, open = "r+b", blocking = TRUE)
+    tryCatch({
+      writeBin(charToRaw(paste0(paste(headers, collapse = "\r\n"), body)), socket)
+      flush(socket)
+      deadline <- Sys.time() + 8
+      while (!file.exists(gate) && Sys.time() < deadline) Sys.sleep(0.05)
+      expect_true(file.exists(gate))
+    }, finally = close(socket))
+
+    records <- read_adapter_events(events)
+    original <- Filter(function(event) identical(event$prompt, "first"), records)[[1L]]$sessionId
+    replacement <- Filter(function(event) endsWith(event$prompt %||% "", "replacement"), records)[[1L]]$sessionId
+    closed_sessions <- function() {
+      ids <- Filter(function(event) identical(event$event, "close"), read_adapter_events(events))
+      vapply(ids, function(event) event$sessionId, character(1))
     }
-    expect_match(reply, "replacement")
-    closed_original <- function() {
-      any(vapply(read_adapter_events(events), function(event) {
-        identical(event$event, "close") && identical(event$sessionId, original_id)
-      }, logical(1)))
-    }
-    expect_false(closed_original())
-    file.create(release)
     deadline <- Sys.time() + 8
-    while (!closed_original() && Sys.time() < deadline) Sys.sleep(0.05)
-    expect_true(closed_original())
-    expect_match(as.character(chat$chat("recall")), "replacement$")
+    while (!replacement %in% closed_sessions() && Sys.time() < deadline) Sys.sleep(0.05)
+    expect_true(replacement %in% closed_sessions())
+    expect_false(original %in% closed_sessions())
+    expect_identical(as.character(chat$chat("recall")), "first")
   }
 })
 
@@ -688,8 +716,17 @@ test_that("completions report the confirmed model ID for an acpx alias", {
 
 test_that("ellmer receives reported usage for the current turn in JSON and SSE", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  acp_bridge_stop()
   on.exit(acp_bridge_stop(), add = TRUE)
   fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  shim <- normalizePath(testthat::test_path("fixtures", "bridge-runtime.mjs"))
+  session_options <- file.path(withr::local_tempdir(), "session-options")
+  withr::local_envvar(c(
+    ACPR_TEST_REAL_RUNTIME = acp_acpx_runtime_path(),
+    ACPR_TEST_BUILT_IN_FIXTURE = fixture,
+    ACPR_TEST_SESSION_OPTIONS = session_options
+  ))
+  local_mocked_bindings(acp_acpx_runtime_path = function(...) shim)
   chat <- chat_acp(I(c("node", fixture, "--usage")), echo = "none")
 
   coro::collect(chat$stream("usage update"))
@@ -708,16 +745,20 @@ test_that("ellmer receives reported usage for the current turn in JSON and SSE",
   expect_equal(tokens$output, c(47, 7, 0))
   expect_equal(tokens$cached_input, c(0, 0, 0))
 
-  local_mocked_bindings(acp_resolve_bridge_agent = function(agent, ...) {
-    list(name = agent, argv = list("node", fixture, "--usage"))
-  })
-  claude <- chat_acp("claude", echo = "none")
-  claude$chat("final usage")
-  expect_equal(claude$get_tokens()$input, 100)
-  expect_equal(claude$get_tokens()$cached_input, 1000)
+  claude <- chat_acp("Claude", system_prompt = "Use short answers.", echo = "none")
+  expect_identical(as.character(claude$chat("final usage")), "Echo: final usage")
+  expect_equal(utils::tail(claude$get_tokens()$input, 1L), 100)
+  expect_equal(utils::tail(claude$get_tokens()$cached_input, 1L), 1000)
   expect_equal(attr(claude$last_turn(), "json", exact = TRUE)$usage$total_tokens, 1107)
+  expect_match(paste0(coro::collect(claude$stream("final usage")), collapse = ""), "Echo: final usage", fixed = TRUE)
+  expect_equal(utils::tail(claude$get_tokens()$input, 1L), 100)
+  expect_equal(utils::tail(claude$get_tokens()$cached_input, 1L), 1000)
+  options <- lapply(readLines(session_options), jsonlite::fromJSON)
+  expect_true(any(vapply(options, function(option) {
+    identical(option$systemPrompt, list(mode = "replace", text = "Use short answers."))
+  }, logical(1))))
 
-  codex <- chat_acp("codex", echo = "none")
+  codex <- chat_acp(" CoDeX ", echo = "none")
   codex$chat("codex usage")
   expect_equal(attr(codex$last_turn(), "json", exact = TRUE)$usage$total_tokens, 2500)
   coro::collect(codex$stream("codex stream usage"))
