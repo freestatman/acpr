@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import readline from "node:readline";
 
 const mode = process.env.FAKE_AGENT_MODE || "echo";
@@ -8,7 +9,23 @@ function send(obj) {
   process.stdout.write(JSON.stringify(obj) + "\n");
 }
 
-let sessionCounter = 0;
+let clientCapabilities;
+let permissionPrompt;
+
+function finishPrompt(id, sessionId, text) {
+  send({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text }
+      }
+    }
+  });
+  send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+}
 
 rl.on("line", (line) => {
   const trimmed = line.trim();
@@ -23,7 +40,18 @@ rl.on("line", (line) => {
 
   const { id, method, params } = msg;
 
+  if (!method && id === "fake-read-permission" && permissionPrompt) {
+    const { promptId, sessionId } = permissionPrompt;
+    permissionPrompt = null;
+    finishPrompt(promptId, sessionId, JSON.stringify({
+      clientCapabilities,
+      outcome: msg.result?.outcome
+    }));
+    return;
+  }
+
   if (method === "initialize") {
+    clientCapabilities = params?.clientCapabilities;
     send({
       jsonrpc: "2.0",
       id,
@@ -38,19 +66,18 @@ rl.on("line", (line) => {
   }
 
   if (method === "session/new") {
-    sessionCounter += 1;
     send({
       jsonrpc: "2.0",
       id,
       result: {
-        sessionId: `fake-session-${sessionCounter}`
+        sessionId: randomUUID()
       }
     });
     return;
   }
 
   if (method === "session/prompt") {
-    const sessionId = params?.sessionId || "fake-session-1";
+    const sessionId = params.sessionId;
     const promptBlocks = Array.isArray(params?.prompt) ? params.prompt : [];
     const promptText = promptBlocks
       .filter((b) => b && b.type === "text" && typeof b.text === "string")
@@ -78,23 +105,28 @@ rl.on("line", (line) => {
       }
     });
 
-    send({
-      jsonrpc: "2.0",
-      method: "session/update",
-      params: {
-        sessionId,
-        update: {
-          sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: `Echo: ${promptText}` }
+    if (mode === "permission") {
+      permissionPrompt = { promptId: id, sessionId };
+      send({
+        jsonrpc: "2.0",
+        id: "fake-read-permission",
+        method: "session/request_permission",
+        params: {
+          sessionId,
+          toolCall: { toolCallId: "read", title: "Read a file", kind: "read" },
+          options: [
+            { optionId: "allow", name: "Allow", kind: "allow_once" },
+            { optionId: "deny", name: "Deny", kind: "reject_once" }
+          ]
         }
-      }
-    });
+      });
+      return;
+    }
 
-    send({
-      jsonrpc: "2.0",
-      id,
-      result: { stopReason: "end_turn" }
-    });
+    const answer = mode === "session"
+      ? JSON.stringify({ sessionId, prompt: promptText })
+      : `Echo: ${promptText}`;
+    finishPrompt(id, sessionId, answer);
     return;
   }
 

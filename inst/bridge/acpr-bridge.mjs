@@ -169,9 +169,9 @@ async function closeConversation(conv) {
       // best effort cleanup
     }
   }
-  if (conv.cwdIsTemp && conv.cwd && fs.existsSync(conv.cwd)) {
+  if (conv.cfg.cwdIsTemp) {
     try {
-      fs.rmSync(conv.cwd, { recursive: true, force: true });
+      fs.rmSync(conv.cfg.cwd, { recursive: true, force: true });
     } catch {
       // best effort cleanup
     }
@@ -188,7 +188,7 @@ async function handleCreateConversation(req, res) {
     agentCommand: body.agentCommand || null,
     agentEnv: body.agentEnv && typeof body.agentEnv === "object" ? body.agentEnv : null,
     cwd: body.cwd || process.cwd(),
-    cwdIsTemp: Boolean(body.cwdIsTemp),
+    cwdIsTemp: body.cwdIsTemp === true && typeof body.cwd === "string" && path.isAbsolute(body.cwd),
     permissions: body.permissions || "deny-all",
     fs: Boolean(body.fs),
     terminal: Boolean(body.terminal),
@@ -274,7 +274,10 @@ async function handleChatCompletions(req, res, conv) {
 
   const priorMessages = nonSystem.slice(0, -1);
   const latestUser = nonSystem[nonSystem.length - 1];
-  const priorHashes = priorMessages.map((m) => hashMessage(m.role, m.text));
+  const priorHashes = [
+    hashMessage("system", systemPrompt),
+    ...priorMessages.map((m) => hashMessage(m.role, m.text))
+  ];
 
   const isPrefixMatch =
     conv.handle !== null &&
