@@ -142,6 +142,7 @@ function agentEnvironmentOptions(agent, agentEnv) {
 
   const blocked = [
     "CODEX_HOME",
+    "CODEX_SQLITE_HOME",
     "CODEX_CONFIG",
     "DEFAULT_AUTH_REQUEST",
     "MODEL_PROVIDER",
@@ -345,9 +346,7 @@ async function startConversationSession(conv, systemPrompt, original) {
     resumeSessionId
   };
   if (!resumeSessionId && conv.adapterId === "claude" && systemPrompt) {
-    ensureInput.sessionOptions = {
-      systemPrompt: { mode: "replace", text: systemPrompt }
-    };
+    ensureInput.sessionOptions = { systemPrompt };
   }
 
   try {

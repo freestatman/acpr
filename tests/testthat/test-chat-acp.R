@@ -124,8 +124,10 @@ test_that("chat and discovery isolate profile authentication and routing", {
   on.exit(acp_bridge_stop(), add = TRUE)
   fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
   profile <- normalizePath(withr::local_tempdir())
+  events <- file.path(profile, "adapter-events")
   withr::local_envvar(c(
     CODEX_HOME = file.path(profile, "synthetic-host-home"),
+    CODEX_SQLITE_HOME = file.path(profile, "synthetic-host-state"),
     CODEX_CONFIG = "{}",
     DEFAULT_AUTH_REQUEST = "{}",
     MODEL_PROVIDER = "synthetic-host-provider",
@@ -137,17 +139,20 @@ test_that("chat and discovery isolate profile authentication and routing", {
     OPENAI_API_KEY = "synthetic-openai-key",
     OPENAI_BASE_URL = "https://gateway.invalid",
     ACPX_AUTH_CODEX_HOME = "",
-    ACPX_AUTH_CODEX_API_KEY = " \t "
+    ACPX_AUTH_CODEX_API_KEY = " \t ",
+    ACPX_AUTH_CODEX_REFRESH_TOKEN_URL_OVERRIDE = NA,
+    ACPX_AUTH_CODEX_SQLITE_HOME = NA
   ))
   local_mocked_bindings(acp_resolve_bridge_agent = function(agent, ...) {
-    profile_args <- c("CODEX_HOME", profile, "CODEX_CONFIG", "DEFAULT_AUTH_REQUEST", "MODEL_PROVIDER",
+    profile_args <- c("CODEX_HOME", profile, "CODEX_SQLITE_HOME", "CODEX_CONFIG", "DEFAULT_AUTH_REQUEST", "MODEL_PROVIDER",
                       "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
                       "CODEX_REVOKE_TOKEN_URL_OVERRIDE", "CODEX_APP_SERVER_LOGIN_CLIENT_ID",
                       "OPENAI_API_KEY", "OPENAI_BASE_URL")
-    list(name = agent, argv = as.list(c("node", fixture, "--models", "--check-profile-env", profile_args)))
+    list(name = agent, argv = as.list(c("node", fixture, "--models", "--resume", events,
+                                     "--check-profile-env", profile_args)))
   })
-  chat <- chat_acp("codex", profile = profile, echo = "none")
-  expect_identical(as.character(chat$chat("isolated")), "Echo (fake-fast): isolated")
+  chat <- chat_acp("codex", profile = profile, resume = "borrowed-session", echo = "none")
+  expect_identical(as.character(chat$chat("isolated")), "Echo (resumed, fake-fast): isolated")
   expect_identical(models_acp("codex", profile = profile)$id, c("fake-fast", "fake-large"))
   chat_cwd <- chat$acp_safety_profile$cwd
   expect_true(dir.exists(chat_cwd))
@@ -159,6 +164,15 @@ test_that("chat and discovery isolate profile authentication and routing", {
   chat_dirs <- list.files(tempdir(), pattern = "^acpr-chat-")
   expect_error(chat_acp("codex", profile = profile), class = "acpr_error_unsupported")
   expect_identical(list.files(tempdir(), pattern = "^acpr-chat-"), chat_dirs)
+  expect_error(models_acp("codex", profile = profile), class = "acpr_error_unsupported")
+  expect_equal(acp_bridge_status()$conversations, 0)
+
+  acp_bridge_stop()
+  withr::local_envvar(c(
+    ACPX_AUTH_CODEX_REFRESH_TOKEN_URL_OVERRIDE = NA,
+    ACPX_AUTH_CODEX_SQLITE_HOME = file.path(profile, "synthetic-protected-state")
+  ))
+  expect_error(chat_acp("codex", profile = profile, resume = "borrowed-session"), class = "acpr_error_unsupported")
   expect_error(models_acp("codex", profile = profile), class = "acpr_error_unsupported")
   expect_equal(acp_bridge_status()$conversations, 0)
 })
@@ -618,6 +632,56 @@ test_that("pre-finish JSON and SSE disconnects preserve the original session", {
   }
 })
 
+test_that("successful JSON and SSE replacements retire the old owned session after finish", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  acp_bridge_stop()
+  on.exit(acp_bridge_stop(), add = TRUE)
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  shim <- normalizePath(testthat::test_path("fixtures", "bridge-runtime.mjs"))
+  events <- file.path(withr::local_tempdir(), "session-events")
+  withr::local_envvar(c(ACPR_TEST_REAL_RUNTIME = acp_acpx_runtime_path(), ACPR_TEST_RESPONSE_LOG = events))
+  local_mocked_bindings(acp_acpx_runtime_path = function(...) shim)
+
+  for (streaming in c(FALSE, TRUE)) {
+    unlink(events)
+    chat <- chat_acp(I(c("node", fixture, "--resume", events)), echo = "none")
+    chat$chat("first")
+    chat$set_system_prompt("Revised instructions")
+    reply <- if (streaming) {
+      paste0(coro::collect(chat$stream("replacement")), collapse = "")
+    } else {
+      as.character(chat$chat("replacement"))
+    }
+    expect_match(reply, "replacement")
+    response_records <- read_adapter_events(events)
+    replacement_at <- which(vapply(response_records, function(event) {
+      identical(event$event, "prompt") && endsWith(event$prompt, "replacement")
+    }, logical(1)))[1L]
+    finished <- which(vapply(response_records, function(event) identical(event$event, "finish"), logical(1)))
+    replacement_finish <- finished[finished > replacement_at][1L]
+    expect_false(is.na(replacement_finish))
+    expect_match(as.character(chat$chat("recall")), "replacement$")
+
+    deadline <- Sys.time() + 8
+    repeat {
+      records <- read_adapter_events(events)
+      original <- Filter(function(event) identical(event$prompt, "first"), records)[[1L]]$sessionId
+      closed <- which(vapply(records, function(event) {
+        identical(event$event, "close") && identical(event$sessionId, original)
+      }, logical(1)))
+      if (length(closed) || Sys.time() >= deadline) break
+      Sys.sleep(0.05)
+    }
+    replacement <- response_records[[replacement_at]]
+    recall <- Filter(function(event) identical(event$prompt, "recall"), records)[[1L]]
+    expect_length(closed, 1L)
+    expect_true(isTRUE(closed[1L] > replacement_finish))
+    expect_false(identical(replacement$sessionId, original))
+    expect_identical(recall$sessionId, replacement$sessionId)
+    expect_true(acp_chat_close(chat))
+  }
+})
+
 test_that("resumed sessions load lazily and survive rejected model changes", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
   on.exit(acp_bridge_stop(), add = TRUE)
@@ -720,11 +784,11 @@ test_that("ellmer receives reported usage for the current turn in JSON and SSE",
   on.exit(acp_bridge_stop(), add = TRUE)
   fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
   shim <- normalizePath(testthat::test_path("fixtures", "bridge-runtime.mjs"))
-  session_options <- file.path(withr::local_tempdir(), "session-options")
+  session_events <- file.path(withr::local_tempdir(), "session-events")
   withr::local_envvar(c(
     ACPR_TEST_REAL_RUNTIME = acp_acpx_runtime_path(),
     ACPR_TEST_BUILT_IN_FIXTURE = fixture,
-    ACPR_TEST_SESSION_OPTIONS = session_options
+    ACPR_TEST_SESSION_EVENTS = session_events
   ))
   local_mocked_bindings(acp_acpx_runtime_path = function(...) shim)
   chat <- chat_acp(I(c("node", fixture, "--usage")), echo = "none")
@@ -753,10 +817,11 @@ test_that("ellmer receives reported usage for the current turn in JSON and SSE",
   expect_match(paste0(coro::collect(claude$stream("final usage")), collapse = ""), "Echo: final usage", fixed = TRUE)
   expect_equal(utils::tail(claude$get_tokens()$input, 1L), 100)
   expect_equal(utils::tail(claude$get_tokens()$cached_input, 1L), 1000)
-  options <- lapply(readLines(session_options), jsonlite::fromJSON)
-  expect_true(any(vapply(options, function(option) {
-    identical(option$systemPrompt, list(mode = "replace", text = "Use short answers."))
-  }, logical(1))))
+  claude$set_system_prompt("Keep the new instructions.")
+  expect_match(paste0(coro::collect(claude$stream("replay")), collapse = ""), "replay")
+  session_starts <- Filter(function(event) identical(event$event, "new"), read_adapter_events(session_events))
+  expect_identical(unique(vapply(session_starts, function(event) event$meta$systemPrompt, character(1))),
+                   c("Use short answers.", "Keep the new instructions."))
 
   codex <- chat_acp(" CoDeX ", echo = "none")
   codex$chat("codex usage")

@@ -6,12 +6,16 @@ const runtime = await import(pathToFileURL(process.env.ACPR_TEST_REAL_RUNTIME).h
 export const { createAgentRegistry, inspectAgentModels } = runtime;
 
 const gate = process.env.ACPR_TEST_RESPONSE_GATE;
-if (gate) {
+const responseLog = process.env.ACPR_TEST_RESPONSE_LOG;
+if (gate || responseLog) {
   const end = ServerResponse.prototype.end;
   ServerResponse.prototype.end = function (...args) {
-    if (this.req.headers["x-acpr-test-hold-response"] === "1") {
+    if (gate && this.req.headers["x-acpr-test-hold-response"] === "1") {
       writeFileSync(gate, "");
       return this;
+    }
+    if (responseLog && this.req.url === "/v1/chat/completions" && this.statusCode === 200) {
+      this.once("finish", () => appendFileSync(responseLog, '{"event":"finish"}\n'));
     }
     return end.apply(this, args);
   };
@@ -22,22 +26,16 @@ export function createAcpRuntime(options) {
   if (!fixture) return runtime.createAcpRuntime(options);
 
   const registry = options.agentRegistry;
-  const adapter = runtime.createAcpRuntime({
+  return runtime.createAcpRuntime({
     ...options,
     agentRegistry: {
       ...registry,
       resolve(name) {
         if (["claude", "codex"].includes(registry.inspect(name)?.id)) {
-          return [process.execPath, fixture, "--usage"];
+          return [process.execPath, fixture, "--usage", "--log-prompts", process.env.ACPR_TEST_SESSION_EVENTS];
         }
         return registry.resolve(name);
       }
     }
   });
-  const ensure = adapter.ensureSession.bind(adapter);
-  adapter.ensureSession = (input) => {
-    appendFileSync(process.env.ACPR_TEST_SESSION_OPTIONS, JSON.stringify(input.sessionOptions ?? {}) + "\n");
-    return ensure(input);
-  };
-  return adapter;
 }

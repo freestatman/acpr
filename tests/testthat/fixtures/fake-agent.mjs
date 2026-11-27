@@ -34,8 +34,8 @@ const completionFile = completionIndex < 0 ? null : process.argv[completionIndex
 const largeModel = process.argv.includes("--alias") ? "fake-large[preview]" : "fake-large";
 const effortId = process.argv.includes("--thought-level") ? "effort" : "reasoning_effort";
 
-function logEvent(event, sessionId, prompt) {
-  if (eventLog) appendFileSync(eventLog, JSON.stringify({ event, sessionId, prompt }) + "\n");
+function logEvent(event, sessionId, prompt, meta) {
+  if (eventLog) appendFileSync(eventLog, JSON.stringify({ event, sessionId, prompt, meta }) + "\n");
 }
 
 async function waitForFile(file) {
@@ -86,7 +86,7 @@ rl.on("line", async (line) => {
   if (method === "session/new" || (method === "session/load" && canResume)) {
     const isLoad = method === "session/load";
     const sessionId = isLoad ? params.sessionId : randomUUID();
-    logEvent(isLoad ? "load" : "new", sessionId);
+    logEvent(isLoad ? "load" : "new", sessionId, undefined, params._meta);
     sessions.set(sessionId, { model: "fake-fast", effort: "low", history: isLoad ? ["native seed"] : [] });
     send({
       jsonrpc: "2.0",

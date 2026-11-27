@@ -9,7 +9,21 @@
 #'   `installed`.
 #' @export
 acp_agents <- function() {
-  registry <- acp_agent_registry()
+  registry <- data.frame(
+    name = c(
+      "antigravity", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
+      "cursor", "openclaw", "kiro", "kilocode", "mux"
+    ),
+    tier = c(
+      1L, 1L, 1L, 1L, 1L, 1L, 1L, 1L,
+      2L, 2L, 2L, 2L, 2L
+    ),
+    command = c(
+      "agy", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
+      "cursor-agent", "openclaw", "kiro-cli-chat", "kilo", "mux"
+    ),
+    stringsAsFactors = FALSE
+  )
   registry$installed <- vapply(
     seq_len(nrow(registry)),
     function(i) {
@@ -25,24 +39,6 @@ acp_agents <- function() {
   )
 
   registry
-}
-
-acp_agent_registry <- function() {
-  data.frame(
-    name = c(
-      "antigravity", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
-      "cursor", "openclaw", "kiro", "kilocode", "mux"
-    ),
-    tier = c(
-      1L, 1L, 1L, 1L, 1L, 1L, 1L, 1L,
-      2L, 2L, 2L, 2L, 2L
-    ),
-    command = c(
-      "agy", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
-      "cursor-agent", "openclaw", "kiro-cli-chat", "kilo", "mux"
-    ),
-    stringsAsFactors = FALSE
-  )
 }
 
 acp_normalize_agent <- function(agent) {
