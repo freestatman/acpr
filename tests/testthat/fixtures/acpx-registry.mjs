@@ -1,5 +1,5 @@
 import { channel } from "node:diagnostics_channel";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const runtime = await import(pathToFileURL(process.env.ACPR_TEST_ACPX_RUNTIME).href);
@@ -23,7 +23,33 @@ if (admissionFile) {
   });
 }
 
-export const { createAcpRuntime, inspectAgentModels } = runtime;
+export const { inspectAgentModels } = runtime;
+
+export function createAcpRuntime(options) {
+  const instance = runtime.createAcpRuntime(options);
+  if (!admissionFile) return instance;
+
+  const startTurn = instance.startTurn.bind(instance);
+  const ensureSession = instance.ensureSession.bind(instance);
+  let heldTurnStarted = false;
+  let heldTurnSettled = false;
+  instance.startTurn = input => {
+    const turn = startTurn(input);
+    if (input.text === "Hold original async") {
+      heldTurnStarted = true;
+      const markSettled = () => { heldTurnSettled = true; };
+      turn.result.then(markSettled, markSettled);
+    }
+    return turn;
+  };
+  instance.ensureSession = input => {
+    if (heldTurnStarted) {
+      appendFileSync(`${admissionFile}.preparation`, heldTurnSettled ? "after\n" : "before\n");
+    }
+    return ensureSession(input);
+  };
+  return instance;
+}
 
 export function createAgentRegistry({ overrides } = {}) {
   return runtime.createAgentRegistry({

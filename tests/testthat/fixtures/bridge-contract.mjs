@@ -339,8 +339,8 @@ async function agentStarts(chat) {
 for (const [mode, reason, model] of [
   ["local-session", /agent does not support session\/resume or session\/load/],
   ["local-session", /agent does not support session\/resume or session\/load/, "model-b"],
-  ["missing-session", /Session not found/],
-  ["missing-session", /Session not found/, "model-b"]
+  ["missing-session", /Resource not found:/],
+  ["missing-session", /Resource not found:/, "model-b"]
 ]) {
   test(`a ${mode} chat reseeds after continuity fails during ${model ? "model selection" : "prompt setup"}`, async (t) => {
     const chat = await conversation(t, mode);
@@ -353,6 +353,7 @@ for (const [mode, reason, model] of [
     assert.equal(failed.status, 500);
     const { error } = await failed.json();
     assert.match(error.message, reason);
+    if (mode === "missing-session") assert.ok(error.message.includes(`Resource not found: ${start.sessionId}`));
     assert.equal(error.code, undefined);
 
     const retry = await sessionReply(chat, history, model);
@@ -372,7 +373,7 @@ test("closing a confirmed-lost local session does not reopen its adapter", async
 
   const failed = await chat.complete([first, start.assistant, message("user", "Continue")]);
   assert.equal(failed.status, 500);
-  assert.match((await failed.json()).error.message, /Session not found/);
+  assert.match((await failed.json()).error.message, /Resource not found:/);
   assert.equal((await chat.close()).deleted, true);
   assert.equal(await agentStarts(chat), 2);
 });
@@ -407,7 +408,7 @@ test("a definitive reload failure does not replace a borrowed session", async (t
     const failed = await chat.complete(history, stream);
     assert.equal(failed.status, 500);
     const { error } = await failed.json();
-    assert.match(error.message, /Session not found/);
+    assert.match(error.message, /Resource not found:/);
     assert.equal(error.code, undefined);
   }
 });
@@ -415,12 +416,17 @@ test("a definitive reload failure does not replace a borrowed session", async (t
 for (const [mode, resumeSessionId, model] of [
   ["session", undefined, undefined], ["session", undefined, "model-b"],
   ["session", "existing-session", undefined],
-  ["ambiguous-session", undefined, undefined], ["ambiguous-session", undefined, "model-b"]
+  ["ambiguous-session", undefined, undefined], ["ambiguous-session", undefined, "model-b"],
+  ["other-resource", undefined, undefined]
 ]) {
   const sessionType = resumeSessionId ? "borrowed" : "local";
-  const failure = mode === "ambiguous-session" ? "an ambiguous resource error" : "a transient reload failure";
+  const reason = {
+    session: /Simulated failure while reloading/,
+    "ambiguous-session": /SDK query closed before initialization reply/,
+    "other-resource": /Resource not found:/
+  }[mode];
   const operation = model ? "model selection" : "prompt setup";
-  test(`a ${sessionType} session survives ${failure} during ${operation}`, async (t) => {
+  test(`a ${sessionType} session survives a ${mode} error during ${operation}`, async (t) => {
     const chat = await conversation(t, mode, { resumeSessionId });
     const first = message("user", "Disconnect after this turn");
     const start = await sessionReply(chat, [first]);
@@ -429,9 +435,7 @@ for (const [mode, resumeSessionId, model] of [
     const failed = await chat.complete(history, false, model);
     assert.equal(failed.status, 500);
     const { error } = await failed.json();
-    assert.match(error.message, mode === "ambiguous-session"
-      ? /SDK query closed before initialization reply/
-      : /Simulated failure while reloading/);
+    assert.match(error.message, reason);
     assert.equal(error.type, "acpr_error_agent");
     assert.equal(error.code, undefined);
     const retry = await sessionReply(chat, history, model);
@@ -557,6 +561,42 @@ for (const closeFirst of [false, true]) {
       assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
       assert.equal(existsSync(chat.cwd), false);
     });
+}
+
+for (const [mode, model] of [["gated-new", undefined], ["gated-model", "model-b"]]) {
+  test(`a disconnect during ${model ? "model selection" : "session creation"} prevents prompt submission`, async (t) => {
+    const chat = await conversation(t, mode);
+    const payload = JSON.stringify({
+      messages: [message("user", "Abandoned during setup")],
+      stream: Boolean(model),
+      model
+    });
+    const client = httpRequest(new URL("/v1/chat/completions", process.env.ACPR_TEST_URL), {
+      method: "POST",
+      headers: { Authorization: `Bearer ${chat.token}`, "Content-Type": "application/json" }
+    });
+    client.on("error", () => {});
+    const connected = once(client, "socket");
+    client.end(payload);
+    const [socket] = await connected;
+    try {
+      const deadline = Date.now() + 10000;
+      while (!existsSync(path.join(chat.cwd, "setup-held"))) {
+        assert.ok(Date.now() < deadline, "Agent did not reach the setup gate");
+        await delay(20);
+      }
+      const disconnected = once(socket, "close");
+      socket.end();
+      await disconnected;
+    } finally {
+      socket.destroy();
+      await chat.release("release-setup");
+    }
+
+    const { choices } = await json(await chat.complete([message("user", "Still connected")]));
+    assert.equal(choices[0].message.content, "Echo: Still connected");
+    assert.equal(existsSync(path.join(chat.cwd, "abandoned-prompt")), false);
+  });
 }
 
 test("a disconnected queued completion leaves the active history intact", async (t) => {

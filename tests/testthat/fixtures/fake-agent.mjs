@@ -5,7 +5,7 @@ import path from "node:path";
 import readline from "node:readline";
 
 const mode = process.env.FAKE_AGENT_MODE || "echo";
-const reportsSession = ["session", "local-session", "missing-session", "shared-session", "ambiguous-session"].includes(mode);
+const reportsSession = ["session", "local-session", "missing-session", "shared-session", "ambiguous-session", "other-resource"].includes(mode);
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 function send(obj) {
@@ -19,6 +19,7 @@ const sessionPrompts = new Map();
 const failNextLoad = path.join(process.cwd(), "fail-next-load");
 const closedSession = path.join(process.cwd(), "closed-session");
 let invalidSessionId;
+const gatedSetup = mode === "gated-new" || mode === "gated-model";
 
 if (mode === "missing-session" || mode === "local-session") {
   appendFileSync(path.join(process.cwd(), "agent-starts"), "started\n");
@@ -103,8 +104,11 @@ rl.on("line", (line) => {
 
   if (method === "session/new" || method === "session/load") {
     if (method === "session/load" && existsSync(failNextLoad)) {
-      const error = mode === "missing-session"
-        ? { code: -32002, message: "Session not found" }
+      const error = mode === "missing-session" || mode === "other-resource"
+        ? {
+            code: -32002, message: `Resource not found: ${params.sessionId}`,
+            data: { uri: mode === "other-resource" ? "different-session" : params.sessionId }
+          }
         : mode === "ambiguous-session"
           ? { code: -32002, message: "SDK query closed before initialization reply" }
           : { code: -32000, message: "Simulated failure while reloading" };
@@ -117,7 +121,7 @@ rl.on("line", (line) => {
     const models = ["default", "model-a", "model-b"];
     if (process.env.ACPR_BRIDGE_TOKEN) models.push("control-token-present");
     sessionModels.set(sessionId, "default");
-    send({
+    const finishSetup = () => send({
       jsonrpc: "2.0",
       id,
       result: {
@@ -128,6 +132,12 @@ rl.on("line", (line) => {
         }
       }
     });
+    if (mode === "gated-new") {
+      writeFileSync(path.join(process.cwd(), "setup-held"), "");
+      afterRelease("release-setup", finishSetup);
+    } else {
+      finishSetup();
+    }
     return;
   }
 
@@ -146,7 +156,13 @@ rl.on("line", (line) => {
       return;
     }
     sessionModels.set(params.sessionId, params.modelId);
-    send({ jsonrpc: "2.0", id, result: {} });
+    const finishSetup = () => send({ jsonrpc: "2.0", id, result: {} });
+    if (mode === "gated-model") {
+      writeFileSync(path.join(process.cwd(), "setup-held"), "");
+      afterRelease("release-setup", finishSetup);
+    } else {
+      finishSetup();
+    }
     return;
   }
 
@@ -162,6 +178,10 @@ rl.on("line", (line) => {
       .filter((b) => b && b.type === "text" && typeof b.text === "string")
       .map((b) => b.text)
       .join("\n");
+
+    if (gatedSetup && promptText === "Abandoned during setup") {
+      writeFileSync(path.join(process.cwd(), "abandoned-prompt"), "");
+    }
 
     const waitsAfterPartial = promptText.endsWith("Fail after partial output");
     if (mode === "error" || (reportsSession &&

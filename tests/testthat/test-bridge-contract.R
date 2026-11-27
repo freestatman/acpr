@@ -195,6 +195,7 @@ test_that("overlapping public async calls reseed a divergent clone", {
 
   wait_for(function() length(ls(results)) == 2L)
   expect_identical(completion_order, c("original", "clone"))
+  expect_identical(readLines(paste0(admission, ".preparation")), "after")
   if (inherits(results$original, "error")) stop(results$original)
   if (inherits(results$clone, "error")) stop(results$clone)
   original <- jsonlite::fromJSON(results$original)

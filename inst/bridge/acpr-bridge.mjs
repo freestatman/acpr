@@ -201,6 +201,8 @@ function confirmsSessionLoss(error, backendId) {
   }
 
   if (![-32001, -32002].includes(reply.code) || typeof reply.message !== "string") return false;
+  if (backendId && reply.code === -32002 && reply.data?.uri === backendId &&
+      reply.message === `Resource not found: ${backendId}`) return true;
   const message = reply.message.trim().replace(/[.!]$/, "");
   if (/^(session not found|unknown session)$/i.test(message)) return true;
   const namedSession = /^(?:session (.+?) not found|unknown session (.+?))$/i.exec(message);
@@ -411,7 +413,10 @@ async function handleChatCompletions(body, res, conv) {
       text: promptText,
       mode: "prompt",
       requestId: crypto.randomUUID(),
-      timeoutMs: conv.cfg.timeoutMs || undefined
+      timeoutMs: conv.cfg.timeoutMs || undefined,
+      assertActive() {
+        if (res.destroyed || res.socket?.destroyed) throw new Error("Chat client disconnected");
+      }
     });
 
     promptStarted = turn.promptStarted.then(() => {
@@ -511,6 +516,7 @@ async function handleChatCompletions(body, res, conv) {
     } else if (session !== conv.session) {
       await retireSession(conv, session, "replacement-failed", conv.session);
     }
+    if (res.destroyed) return;
     const error = session?.resumed && session.hashes.length === 0
       ? { ...restartError, message: `${err.message || String(err)}. ${restartError.message}` }
       : { message: err.message || String(err), type: "acpr_error_agent" };
