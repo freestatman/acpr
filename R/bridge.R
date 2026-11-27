@@ -6,14 +6,26 @@ acp_random_token <- function(n_bytes = 24L) {
   paste(sprintf("%02x", as.integer(stats::runif(n_bytes, 0, 256))), collapse = "")
 }
 
+acp_path_component_matches <- function(path, name) {
+  component <- basename(path)
+  if (component == name) {
+    return(TRUE)
+  }
+  lowercase <- chartr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", component)
+  lowercase == name &&
+    identical(path, normalizePath(file.path(dirname(path), name), winslash = "/", mustWork = FALSE))
+}
+
 acp_acpx_runtime_path <- function(call = rlang::caller_env()) {
   bin <- acp_path(error = TRUE, call = call)
-  launcher <- normalizePath(bin, mustWork = TRUE)
+  launcher <- normalizePath(bin, winslash = "/", mustWork = TRUE)
   bin_dir <- dirname(launcher)
-  runtime_dir <- if (basename(launcher) == "cli.js") {
+  parent_dir <- dirname(bin_dir)
+  runtime_dir <- if (acp_path_component_matches(launcher, "cli.js")) {
     bin_dir
-  } else if (basename(bin_dir) == ".bin" && basename(dirname(bin_dir)) == "node_modules") {
-    file.path(dirname(bin_dir), "acpx", "dist")
+  } else if (acp_path_component_matches(bin_dir, ".bin") &&
+             acp_path_component_matches(parent_dir, "node_modules")) {
+    file.path(parent_dir, "acpx", "dist")
   } else {
     file.path(bin_dir, "node_modules", "acpx", "dist")
   }

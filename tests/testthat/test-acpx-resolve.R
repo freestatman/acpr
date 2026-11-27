@@ -84,6 +84,25 @@ test_that("the bridge uses the selected CLI even when a managed runtime exists",
   expect_identical(acp_acpx_runtime_path(), normalizePath(runtime))
 })
 
+test_that("launcher classification follows case-insensitive filesystem lookup", {
+  prefix <- withr::local_tempdir()
+  modules <- file.path(prefix, "NODE_MODULES")
+  shim <- file.path(modules, ".BIN", "acpx.cmd")
+  dist <- file.path(modules, "acpx", "dist")
+  cli <- file.path(dist, "CLI.JS")
+  runtime <- file.path(dist, "runtime.js")
+  dir.create(dirname(shim), recursive = TRUE)
+  dir.create(dist, recursive = TRUE)
+  file.create(shim, cli, runtime)
+  skip_if_not(dir.exists(file.path(prefix, "node_modules")), "case-sensitive filesystem")
+
+  withr::local_options(acpr.acpx_path = shim)
+  expect_identical(acp_acpx_runtime_path(), normalizePath(runtime))
+
+  withr::local_options(acpr.acpx_path = cli)
+  expect_identical(acp_acpx_runtime_path(), normalizePath(runtime))
+})
+
 test_that("clearing broken CLI overrides selects the managed runtime", {
   modules <- file.path(withr::local_tempdir(), "node_modules")
   bin <- if (.Platform$OS.type == "windows") "acpx.cmd" else "acpx"
