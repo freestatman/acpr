@@ -192,7 +192,6 @@ async function handleCreateConversation(req, res) {
     permissions: body.permissions || "deny-all",
     fs: Boolean(body.fs),
     terminal: Boolean(body.terminal),
-    systemPrompt: body.systemPrompt || null,
     model: body.model || null,
     resumeSessionId: body.resumeSessionId || null,
     showActivity: Boolean(body.showActivity),
@@ -210,7 +209,7 @@ async function handleCreateConversation(req, res) {
     handle: null,
     sessionCounter: 0,
     turnHashes: [],
-    currentModel: cfg.model
+    currentModel: null
   };
 
   conversationsById.set(id, conv);
@@ -257,9 +256,7 @@ async function handleChatCompletions(req, res, conv) {
       nonSystem.push({ role, text });
     }
   }
-  const systemPrompt = systemParts.length > 0
-    ? systemParts.join("\n\n")
-    : (conv.cfg.systemPrompt || "");
+  const systemPrompt = systemParts.join("\n\n");
 
   if (nonSystem.length === 0 || nonSystem[nonSystem.length - 1].role !== "user") {
     sendJson(res, 400, {
@@ -284,6 +281,7 @@ async function handleChatCompletions(req, res, conv) {
     priorHashes.length === conv.turnHashes.length &&
     priorHashes.every((h, idx) => h === conv.turnHashes[idx]);
 
+  conv.turnHashes = [];
   let promptText = latestUser.text;
 
   if (!isPrefixMatch) {
@@ -321,6 +319,7 @@ async function handleChatCompletions(req, res, conv) {
     }
 
     conv.handle = await conv.runtime.ensureSession(ensureInput);
+    conv.currentModel = null;
     promptText = buildTranscriptPrompt(
       isClaude ? "" : systemPrompt,
       priorMessages,
@@ -329,7 +328,7 @@ async function handleChatCompletions(req, res, conv) {
   }
 
   const requestedModel = body.model && body.model !== conv.cfg.agent ? body.model : conv.cfg.model;
-  if (requestedModel && requestedModel !== conv.currentModel && typeof conv.runtime.setModel === "function") {
+  if (requestedModel && requestedModel !== conv.currentModel) {
     await conv.runtime.setModel({
       handle: conv.handle,
       model: requestedModel
@@ -340,7 +339,7 @@ async function handleChatCompletions(req, res, conv) {
   const stream = Boolean(body.stream);
   const completionId = `chatcmpl-${crypto.randomUUID()}`;
   const created = Math.floor(Date.now() / 1000);
-  const modelName = requestedModel || conv.cfg.agent;
+  const modelName = conv.currentModel || conv.cfg.agent;
 
   let assistantText = "";
   let thinkingText = "";

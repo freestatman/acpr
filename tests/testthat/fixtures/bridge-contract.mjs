@@ -22,26 +22,26 @@ async function json(response) {
   return data;
 }
 
-async function conversation(t, mode, cwdIsTemp = false) {
+async function conversation(t, mode, config = {}) {
   const cwd = await mkdtemp(path.join(process.env.ACPR_TEST_DIR, "chat-"));
   const { id, token } = await json(await request("POST", "/v1/conversations", control, {
     agent: "fake",
     agentCommand: [process.execPath, agent],
     agentEnv: { FAKE_AGENT_MODE: mode },
     cwd,
-    cwdIsTemp
+    ...config
   }));
   const close = async () => json(await request("DELETE", `/v1/conversations/${id}`, control));
   t.after(close);
-  const complete = (messages, stream = false) =>
-    request("POST", "/v1/chat/completions", token, { messages, stream });
+  const complete = (messages, stream = false, model) =>
+    request("POST", "/v1/chat/completions", token, { messages, stream, model });
   return { cwd, close, complete };
 }
 
 const message = (role, content) => ({ role, content });
 
-async function sessionReply(chat, messages) {
-  const { choices } = await json(await chat.complete(messages));
+async function sessionReply(chat, messages, model) {
+  const { choices } = await json(await chat.complete(messages, false, model));
   const assistant = choices[0].message;
   return { assistant, ...JSON.parse(assistant.content) };
 }
@@ -84,6 +84,56 @@ test("changing only the system instructions also starts a fresh session", async 
     `System instructions:\nNew instructions\n\nPrevious conversation:\nUser: Hello\n\nAssistant: ${start.assistant.content}\n\nContinue`);
 });
 
+test("clearing the registered instructions reseeds from the current messages", async (t) => {
+  const chat = await conversation(t, "session", { systemPrompt: "Old instructions" });
+  const first = message("user", "Hello");
+  const start = await sessionReply(chat, [message("system", "Old instructions"), first]);
+  const next = await sessionReply(chat, [first, start.assistant, message("user", "Continue")]);
+  assert.notEqual(next.sessionId, start.sessionId);
+  assert.equal(next.prompt,
+    `Previous conversation:\nUser: Hello\n\nAssistant: ${start.assistant.content}\n\nContinue`);
+});
+
+test("the agent uses the configured and selected models on fresh sessions", async (t) => {
+  const chat = await conversation(t, "session", { model: "model-a" });
+  const first = message("user", "Hello");
+  const start = await sessionReply(chat, [first]);
+  assert.equal(start.model, "model-a");
+  const history = [first, start.assistant, message("user", "Continue")];
+  const next = await sessionReply(chat, history, "model-b");
+  assert.equal(next.sessionId, start.sessionId);
+  assert.equal(next.model, "model-b");
+  const fork = await sessionReply(chat, [
+    message("developer", "New instructions"), ...history, next.assistant, message("user", "More")
+  ], "model-b");
+  assert.notEqual(fork.sessionId, next.sessionId);
+  assert.equal(fork.model, "model-b");
+});
+
+for (const stream of [false, true]) {
+  test(`retry reseeds committed history after a failed ${stream ? "forked SSE" : "warm JSON"} turn`, async (t) => {
+    const chat = await conversation(t, "session");
+    const system = message("system", "Original");
+    const first = message("user", "Hello");
+    const start = await sessionReply(chat, [system, first]);
+    const failedSystem = stream ? message("system", "Changed") : system;
+    const failed = await chat.complete([
+      failedSystem, first, start.assistant, message("user", "Fail this turn")
+    ], stream);
+    if (stream) {
+      assert.equal(failed.status, 200);
+      assert.match(await failed.text(), /"type":"acpr_error_agent"/);
+    } else {
+      assert.equal(failed.status, 500);
+      assert.equal((await failed.json()).error.type, "acpr_error_agent");
+    }
+    const retry = await sessionReply(chat, [system, first, start.assistant, message("user", "Retry")]);
+    assert.notEqual(retry.sessionId, start.sessionId);
+    assert.equal(retry.prompt,
+      `System instructions:\nOriginal\n\nPrevious conversation:\nUser: Hello\n\nAssistant: ${start.assistant.content}\n\nRetry`);
+  });
+}
+
 test("SSE sends thinking and answer deltas, then a stop chunk and DONE", async (t) => {
   const chat = await conversation(t, "echo");
   const response = await chat.complete([message("user", "Stream me")], true);
@@ -118,7 +168,7 @@ test("the default policy declines reads and disables filesystem and terminal cap
 });
 
 test("closing revokes the token and removes only the conversation-owned directory", async (t) => {
-  const owned = await conversation(t, "echo", true);
+  const owned = await conversation(t, "echo", { cwdIsTemp: true });
   const project = await conversation(t, "echo");
   const prompt = [message("user", "Hello")];
   await json(await owned.complete(prompt));

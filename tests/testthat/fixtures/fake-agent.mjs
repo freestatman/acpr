@@ -11,6 +11,7 @@ function send(obj) {
 
 let clientCapabilities;
 let permissionPrompt;
+const sessionModels = new Map();
 
 function finishPrompt(id, sessionId, text) {
   send({
@@ -66,13 +67,25 @@ rl.on("line", (line) => {
   }
 
   if (method === "session/new") {
+    const sessionId = randomUUID();
+    sessionModels.set(sessionId, "default");
     send({
       jsonrpc: "2.0",
       id,
       result: {
-        sessionId: randomUUID()
+        sessionId,
+        models: {
+          currentModelId: "default",
+          availableModels: ["default", "model-a", "model-b"].map(modelId => ({ modelId, name: modelId }))
+        }
       }
     });
+    return;
+  }
+
+  if (method === "session/set_model") {
+    sessionModels.set(params.sessionId, params.modelId);
+    send({ jsonrpc: "2.0", id, result: {} });
     return;
   }
 
@@ -84,7 +97,7 @@ rl.on("line", (line) => {
       .map((b) => b.text)
       .join("\n");
 
-    if (mode === "error") {
+    if (mode === "error" || (mode === "session" && promptText.endsWith("Fail this turn"))) {
       send({
         jsonrpc: "2.0",
         id,
@@ -124,7 +137,7 @@ rl.on("line", (line) => {
     }
 
     const answer = mode === "session"
-      ? JSON.stringify({ sessionId, prompt: promptText })
+      ? JSON.stringify({ sessionId, prompt: promptText, model: sessionModels.get(sessionId) })
       : `Echo: ${promptText}`;
     finishPrompt(id, sessionId, answer);
     return;
