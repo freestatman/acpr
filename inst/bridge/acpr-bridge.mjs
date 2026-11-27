@@ -428,7 +428,7 @@ async function handleChatCompletions(body, res, conv) {
     const result = await turn.result;
     await promptStarted;
     if (result.status !== "completed") {
-      throw new Error(result.error?.message || "ACP turn cancelled");
+      throw Object.assign(new Error(result.error?.message || "ACP turn cancelled"), result.error);
     }
 
     session.hashes = [
@@ -473,16 +473,16 @@ async function handleChatCompletions(body, res, conv) {
     }
   } catch (err) {
     await promptStarted;
-    if (session !== conv.session) await retireSession(conv, session, "replacement-failed");
+    if (session !== conv.session) {
+      await retireSession(conv, session, "replacement-failed");
+    } else if (session && !session.resumed && err.detailCode === "SESSION_RESUME_REQUIRED") {
+      session.hashes = [];
+    }
     const error = session?.resumed && session.hashes.length === 0
       ? { ...restartError, message: `${err.message || String(err)}. ${restartError.message}` }
       : { message: err.message || String(err), type: "acpr_error_agent" };
-    if (res.headersSent && error.code === restartError.code) {
+    if (res.headersSent) {
       res.destroy();
-    } else if (res.headersSent) {
-      res.write(`data: ${JSON.stringify({ error })}\n\n`);
-      res.write("data: [DONE]\n\n");
-      res.end();
     } else {
       sendJson(res, 500, { error });
     }

@@ -5,6 +5,7 @@ import path from "node:path";
 import readline from "node:readline";
 
 const mode = process.env.FAKE_AGENT_MODE || "echo";
+const reportsSession = mode === "session" || mode === "local-session";
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 function send(obj) {
@@ -131,10 +132,10 @@ rl.on("line", (line) => {
       .join("\n");
 
     const waitsAfterPartial = promptText.endsWith("Fail after partial output");
-    if (mode === "error" || (mode === "session" &&
+    if (mode === "error" || (reportsSession &&
         (waitsAfterPartial || promptText.endsWith("Fail this turn") ||
           promptText.endsWith("Fail without output")))) {
-      if (mode === "session" && !promptText.endsWith("Fail without output")) {
+      if (reportsSession && !promptText.endsWith("Fail without output")) {
         sendPromptChunk(sessionId, "Partial answer.");
       }
       const fail = () => send({
@@ -182,7 +183,7 @@ rl.on("line", (line) => {
       writeFileSync(path.join(process.cwd(), "queue-barrier"), "");
     }
 
-    const answer = mode === "session"
+    const answer = reportsSession
       ? JSON.stringify({
         sessionId, prompt: promptText, model: sessionModels.get(sessionId),
         nativeSystemPrompt: sessionPrompts.get(sessionId),
@@ -194,7 +195,7 @@ rl.on("line", (line) => {
     } else {
       finishPrompt(id, sessionId, answer);
     }
-    if (mode === "session" && promptText === "Disconnect after this turn") {
+    if (reportsSession && promptText === "Disconnect after this turn") {
       process.stdout.write("", () => {
         writeFileSync(failNextLoad, String(process.pid));
         process.exit(0);

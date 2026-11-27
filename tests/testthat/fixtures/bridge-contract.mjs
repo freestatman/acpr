@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { readFirstSseEvent } from "./sse-event.mjs";
 
 const control = process.env.ACPR_TEST_TOKEN;
 const agent = fileURLToPath(new URL("fake-agent.mjs", import.meta.url));
@@ -267,11 +268,7 @@ test("a rejected fork preserves the committed resumed session", async (t) => {
   assert.equal(retry.prompt, "Continue");
 });
 
-test("a resumed chat can retry after the connection fails before submission", async (t) => {
-  const resumeSessionId = "existing-session";
-  const chat = await conversation(t, "session", { resumeSessionId });
-  const first = message("user", "Disconnect after this turn");
-  const start = await sessionReply(chat, [first]);
+async function waitForAgentExit(chat) {
   const marker = path.join(chat.cwd, "fail-next-load");
   const deadline = Date.now() + 5000;
   while (!existsSync(marker) && Date.now() < deadline) await delay(20);
@@ -287,6 +284,52 @@ test("a resumed chat can retry after the connection fails before submission", as
     }
   }
   assert.ok(disconnected);
+}
+
+async function expectInterruptedAnswer(chat, messages) {
+  const failed = await chat.complete([...messages, message("user", "Fail after partial output")], true);
+  const reader = failed.body.getReader();
+  try {
+    assert.equal(failed.status, 200);
+    const event = await readFirstSseEvent(reader);
+    assert.equal(event.choices[0].delta.content, "Partial answer.");
+  } finally {
+    await chat.release("release-failure");
+  }
+  await assert.rejects(async () => {
+    while (!(await reader.read()).done) {}
+  }, { name: "TypeError" });
+}
+
+for (const changeModel of [false, true]) {
+  test(`a local chat reseeds after losing its agent during ${changeModel ? "model selection" : "prompt setup"}`, async (t) => {
+    const chat = await conversation(t, "local-session");
+    const first = message("user", "Disconnect after this turn");
+    const start = await sessionReply(chat, [first]);
+    await waitForAgentExit(chat);
+
+    const history = [first, start.assistant, message("user", "Continue")];
+    const model = changeModel ? "model-b" : undefined;
+    const failed = await chat.complete(history, true, model);
+    assert.equal(failed.status, 500);
+    const { error } = await failed.json();
+    assert.match(error.message, /agent does not support session\/resume or session\/load/);
+    assert.equal(error.code, undefined);
+
+    const retry = await sessionReply(chat, history, model);
+    assert.notEqual(retry.sessionId, start.sessionId);
+    assert.equal(retry.prompt,
+      `Previous conversation:\nUser: Disconnect after this turn\n\nAssistant: ${start.assistant.content}\n\nContinue`);
+    assert.equal(retry.model, model ?? "default");
+  });
+}
+
+test("a resumed chat can retry after the connection fails before submission", async (t) => {
+  const resumeSessionId = "existing-session";
+  const chat = await conversation(t, "session", { resumeSessionId });
+  const first = message("user", "Disconnect after this turn");
+  const start = await sessionReply(chat, [first]);
+  await waitForAgentExit(chat);
   const history = [first, start.assistant, message("user", "Continue")];
   const failed = await chat.complete(history);
   assert.equal(failed.status, 500);
@@ -306,11 +349,14 @@ for (const stream of [false, true]) {
     const system = message("system", "Original instructions");
     const first = message("user", "First");
     const start = await sessionReply(chat, [system, first]);
-    const failed = await chat.complete([
-      message("system", "Edited instructions"), first, start.assistant, message("user", "Fail this turn")
-    ], stream);
-    assert.equal(failed.status, stream ? 200 : 500);
-    assert.match(await failed.text(), /Simulated fake agent error/);
+    const history = [message("system", "Edited instructions"), first, start.assistant];
+    if (stream) {
+      await expectInterruptedAnswer(chat, history);
+    } else {
+      const failed = await chat.complete([...history, message("user", "Fail this turn")]);
+      assert.equal(failed.status, 500);
+      assert.match((await failed.json()).error.message, /Simulated fake agent error/);
+    }
     const retry = await sessionReply(chat, [system, first, start.assistant, message("user", "Continue")]);
     assert.equal(retry.sessionId, resumeSessionId);
     assert.equal(retry.prompt, "Continue");
@@ -323,21 +369,11 @@ for (const stream of [false, true]) {
     const first = message("user", "First");
     const start = await sessionReply(chat, [first]);
     const history = [first, start.assistant];
-    const prompt = stream ? "Fail after partial output" : "Fail this turn";
-    const failed = await chat.complete([...history, message("user", prompt)], stream);
-    assert.equal(failed.status, stream ? 200 : 500);
     if (stream) {
-      const reader = failed.body.getReader();
-      try {
-        const firstChunk = await reader.read();
-        assert.match(new TextDecoder().decode(firstChunk.value), /"content":"Partial answer\."/);
-      } finally {
-        await chat.release("release-failure");
-      }
-      await assert.rejects(async () => {
-        while (!(await reader.read()).done) {}
-      }, { name: "TypeError" });
+      await expectInterruptedAnswer(chat, history);
     } else {
+      const failed = await chat.complete([...history, message("user", "Fail this turn")]);
+      assert.equal(failed.status, 500);
       const { error } = await failed.json();
       assert.equal(error.type, "acpr_error_agent");
       assert.equal(error.code, "acpr_restart_required");
@@ -411,13 +447,11 @@ for (const stream of [false, true]) {
     const first = message("user", "Hello");
     const start = await sessionReply(chat, [system, first]);
     const failedSystem = stream ? message("system", "Changed") : system;
-    const failed = await chat.complete([
-      failedSystem, first, start.assistant, message("user", "Fail this turn")
-    ], stream);
+    const history = [failedSystem, first, start.assistant];
     if (stream) {
-      assert.equal(failed.status, 200);
-      assert.match(await failed.text(), /"type":"acpr_error_agent"/);
+      await expectInterruptedAnswer(chat, history);
     } else {
+      const failed = await chat.complete([...history, message("user", "Fail this turn")]);
       assert.equal(failed.status, 500);
       assert.equal((await failed.json()).error.type, "acpr_error_agent");
     }

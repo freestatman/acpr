@@ -46,16 +46,19 @@ test_that("bridge stop interrupts an active turn and cleans all owned directorie
   register("idle", TRUE)
   register("project", FALSE)
 
+  sse_fixture <- normalizePath(testthat::test_path("fixtures", "sse-event.mjs"))
   client <- processx::process$new(acp_node_path(), c("--input-type=module", "-e", '
-    const [url, token] = process.argv.slice(1);
+    import { pathToFileURL } from "node:url";
+    const [url, token, fixture] = process.argv.slice(1);
+    const { readFirstSseEvent } = await import(pathToFileURL(fixture).href);
     const res = await fetch(url, {
       method: "POST",
       headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
       body: JSON.stringify({ messages: [{ role: "user", content: "Hold" }], stream: true })
     });
-    const first = await res.body.getReader().read();
-    process.stdout.write(new TextDecoder().decode(first.value));
-  ', paste0(info$url, "/v1/chat/completions"), active$token), stdout = "|")
+    const event = await readFirstSseEvent(res.body.getReader());
+    process.stdout.write(event.choices[0].delta.reasoning_content + "\\n");
+  ', paste0(info$url, "/v1/chat/completions"), active$token, sse_fixture), stdout = "|")
   on.exit(client$kill(), add = TRUE)
   expect_equal(unname(client$poll_io(10000)["output"]), "ready")
   first_chunk <- client$read_output_lines(n = 1L)
@@ -109,4 +112,40 @@ test_that("public chat rejects failed resumed answers after partial output", {
   expect_error(coro::collect(iterator))
   expect_false(identical(streamed$last_turn()@reason, "success"))
   expect_error(streamed$chat("Retry"), "Start a new chat")
+})
+
+test_that("public streams interrupt failed replacement and local turns", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  acp_bridge_stop()
+  on.exit(acp_bridge_stop(), add = TRUE)
+  withr::local_envvar(c(FAKE_AGENT_MODE = "session"))
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+
+  for (resume in list("existing-session", NULL)) {
+    cwd <- withr::local_tempdir()
+    chat <- chat_acp(
+      I(c(acp_node_path(), fixture)),
+      resume = resume, system_prompt = "Original instructions",
+      cwd = cwd, echo = "none", timeout = 15
+    )
+    first <- jsonlite::fromJSON(as.character(chat$chat("First")))
+    original_turns <- chat$get_turns()
+    if (!is.null(resume)) chat$set_system_prompt("Edited instructions")
+
+    iterator <- chat$stream("Fail after partial output")
+    observed <- tryCatch(iterator(), finally = file.create(file.path(cwd, "release-failure")))
+    expect_identical(observed, "Partial answer.")
+    expect_error(coro::collect(iterator))
+    expect_true(inherits(chat$last_turn(), "ellmer::AssistantPartialTurn"))
+
+    chat$set_system_prompt("Original instructions")
+    chat$set_turns(original_turns)
+    retry <- jsonlite::fromJSON(as.character(chat$chat("Continue")))
+    if (is.null(resume)) {
+      expect_false(identical(retry$sessionId, first$sessionId))
+    } else {
+      expect_identical(retry$sessionId, resume)
+      expect_identical(retry$prompt, "Continue")
+    }
+  }
 })
