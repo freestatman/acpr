@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 
@@ -197,7 +197,9 @@ rl.on("line", (line) => {
     }
     if (reportsSession && promptText === "Disconnect after this turn") {
       process.stdout.write("", () => {
-        writeFileSync(failNextLoad, String(process.pid));
+        const unpublished = `${failNextLoad}.${process.pid}`;
+        writeFileSync(unpublished, String(process.pid));
+        renameSync(unpublished, failNextLoad);
         process.exit(0);
       });
     }

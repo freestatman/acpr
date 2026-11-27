@@ -19,7 +19,7 @@ test_that("Node bridge honors the chat completions contract with the fake agent"
       ACPR_TEST_TOKEN = info$token,
       ACPR_TEST_DIR = withr::local_tempdir()
     ),
-    timeout = 90000,
+    timeout = 120000,
     error_on_status = FALSE
   )
   expect_equal(result$status, 0L, info = paste(result$stdout, result$stderr))

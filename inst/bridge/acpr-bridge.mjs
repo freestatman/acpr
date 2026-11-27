@@ -129,6 +129,7 @@ function createConversationRuntime(cfg) {
     overrides[agentName] = cfg.agentCommand;
   }
   const agentRegistry = createAgentRegistry({ overrides });
+  const usesNativeSystemPrompt = !cfg.agentCommand && agentRegistry.inspect(agentName)?.id === "claude";
   const sessionStore = new MemorySessionStore();
 
   const runtimeOpts = {
@@ -148,13 +149,24 @@ function createConversationRuntime(cfg) {
 
   const runtime = createAcpRuntime(runtimeOpts);
 
-  return { runtime, agentName };
+  return { runtime, agentName, usesNativeSystemPrompt };
 }
 
 async function closeConversation(conv) {
   conversationsByToken.delete(conv.token);
-  await conv.activeTurn;
-  if (conv.session) await retireSession(conv, conv.session, "conversation-closed");
+  const active = conv.activeTurn;
+  if (active && !active.response.destroyed) {
+    let onClose;
+    const disconnected = new Promise(resolve => {
+      onClose = resolve;
+      active.response.once("close", onClose);
+    });
+    await Promise.race([active.done, disconnected]);
+    active.response.off("close", onClose);
+  }
+  if (conv.session && !conv.activeTurn) {
+    await retireSession(conv, conv.session, "conversation-closed");
+  }
   if (conv.runtime && typeof conv.runtime.shutdown === "function") {
     try {
       await conv.runtime.shutdown();
@@ -162,6 +174,7 @@ async function closeConversation(conv) {
       // best effort cleanup
     }
   }
+  await active?.done;
   removeConversationDirectory(conv);
   conversationsById.delete(conv.id);
 }
@@ -208,13 +221,14 @@ async function handleCreateConversation(req, res) {
     timeoutMs: body.timeoutMs ? Number(body.timeoutMs) : null
   };
 
-  const { runtime, agentName } = createConversationRuntime(cfg);
+  const { runtime, agentName, usesNativeSystemPrompt } = createConversationRuntime(cfg);
 
   const conv = {
     id,
     token,
     cfg,
     agentName,
+    usesNativeSystemPrompt,
     runtime,
     session: null,
     sessionCounter: 0,
@@ -300,7 +314,6 @@ async function handleChatCompletions(body, res, conv) {
     priorHashes.length === committed.hashes.length &&
     priorHashes.every((h, idx) => h === committed.hashes[idx]);
 
-  const usesNativeSystemPrompt = conv.agentName === "claude";
   let session = committed;
   let promptStarted;
   try {
@@ -317,7 +330,7 @@ async function handleChatCompletions(body, res, conv) {
         ensureInput.resumeSessionId = conv.cfg.resumeSessionId;
       }
 
-      if (usesNativeSystemPrompt && systemPrompt) {
+      if (conv.usesNativeSystemPrompt && systemPrompt) {
         ensureInput.sessionOptions = { systemPrompt };
       }
 
@@ -374,7 +387,7 @@ async function handleChatCompletions(body, res, conv) {
     };
 
     const promptText = session.needsSeed
-      ? buildTranscriptPrompt(usesNativeSystemPrompt ? "" : systemPrompt, priorMessages, latestUser.text)
+      ? buildTranscriptPrompt(conv.usesNativeSystemPrompt ? "" : systemPrompt, priorMessages, latestUser.text)
       : latestUser.text;
     const turn = conv.runtime.startTurn({
       handle: session.handle,
@@ -389,7 +402,7 @@ async function handleChatCompletions(body, res, conv) {
       conv.cfg.resumeSessionId = null;
       session.hashes = [];
       if (session.resumed && committed?.resumed) committed.hashes = [];
-    }, () => {});
+    }, error => error);
 
     for await (const ev of turn.events) {
       if (ev.type === "text_delta" && typeof ev.text === "string" && ev.text.length > 0) {
@@ -472,10 +485,12 @@ async function handleChatCompletions(body, res, conv) {
       });
     }
   } catch (err) {
-    await promptStarted;
+    const setupError = (await promptStarted) ?? err;
     if (session !== conv.session) {
       await retireSession(conv, session, "replacement-failed");
-    } else if (session && !session.resumed && err.detailCode === "SESSION_RESUME_REQUIRED") {
+    } else if (session && !session.resumed && setupError.detailCode === "SESSION_RESUME_REQUIRED" &&
+        !setupError.cause &&
+        setupError.message.endsWith(": agent does not support session/resume or session/load")) {
       session.hashes = [];
     }
     const error = session?.resumed && session.hashes.length === 0
@@ -620,8 +635,10 @@ const server = http.createServer(async (req, res) => {
           sendJson(res, 401, { error: { message: "Conversation is closed" } });
           return;
         }
-        const active = handleChatCompletions(body, res, conv);
-        conv.activeTurn = active.catch(() => {});
+        const active = handleChatCompletions(body, res, conv).finally(() => {
+          conv.activeTurn = null;
+        });
+        conv.activeTurn = { response: res, done: active.catch(() => {}) };
         return active;
       });
       conv.pending = turn.catch(() => {});

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { createConnection } from "node:net";
 import path from "node:path";
+import { Readable } from "node:stream";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -129,8 +132,8 @@ test("the bridge control bearer stays out of conversation adapters and model pro
 });
 
 test("named Claude receives native instructions for new, loaded, and reseeded sessions", async (t) => {
-  for (const resumeSessionId of [undefined, "existing-session"]) {
-    const chat = await conversation(t, "session", { agent: "claude", agentCommand: null, resumeSessionId });
+  for (const [agent, resumeSessionId] of [["claude", undefined], [" Claude ", "existing-session"]]) {
+    const chat = await conversation(t, "session", { agent, agentCommand: null, resumeSessionId });
     const first = message("user", "First");
     const start = await sessionReply(chat, [message("system", "Original instructions"), first]);
     assert.equal(start.nativeSystemPrompt, "Original instructions");
@@ -147,7 +150,7 @@ test("named Claude receives native instructions for new, loaded, and reseeded se
 });
 
 test("a custom command under the Claude label receives transcript instructions", async (t) => {
-  const chat = await conversation(t, "session", { agent: "claude" });
+  const chat = await conversation(t, "session", { agent: "Claude" });
   const reply = await sessionReply(chat, [message("system", "Original instructions"), message("user", "First")]);
   assert.equal(reply.nativeSystemPrompt, null);
   assert.equal(reply.prompt, "System instructions:\nOriginal instructions\n\nFirst");
@@ -273,6 +276,7 @@ async function waitForAgentExit(chat) {
   const deadline = Date.now() + 5000;
   while (!existsSync(marker) && Date.now() < deadline) await delay(20);
   const pid = Number(await readFile(marker, "utf8"));
+  assert.ok(Number.isSafeInteger(pid) && pid > 0, "Expected a positive agent PID");
   let disconnected = false;
   while (!disconnected && Date.now() < deadline) {
     try {
@@ -324,23 +328,29 @@ for (const changeModel of [false, true]) {
   });
 }
 
-test("a resumed chat can retry after the connection fails before submission", async (t) => {
-  const resumeSessionId = "existing-session";
-  const chat = await conversation(t, "session", { resumeSessionId });
-  const first = message("user", "Disconnect after this turn");
-  const start = await sessionReply(chat, [first]);
-  await waitForAgentExit(chat);
-  const history = [first, start.assistant, message("user", "Continue")];
-  const failed = await chat.complete(history);
-  assert.equal(failed.status, 500);
-  const { error } = await failed.json();
-  assert.match(error.message, /Simulated failure while reloading/);
-  assert.equal(error.type, "acpr_error_agent");
-  assert.equal(error.code, undefined);
-  const retry = await sessionReply(chat, history);
-  assert.equal(retry.sessionId, resumeSessionId);
-  assert.equal(retry.prompt, "Continue");
-});
+for (const [resumeSessionId, model] of [
+  [undefined, undefined], [undefined, "model-b"], ["existing-session", undefined]
+]) {
+  const sessionType = resumeSessionId ? "borrowed" : "local";
+  const operation = model ? "model selection" : "prompt setup";
+  test(`a ${sessionType} session survives a transient reload failure during ${operation}`, async (t) => {
+    const chat = await conversation(t, "session", { resumeSessionId });
+    const first = message("user", "Disconnect after this turn");
+    const start = await sessionReply(chat, [first]);
+    await waitForAgentExit(chat);
+    const history = [first, start.assistant, message("user", "Continue")];
+    const failed = await chat.complete(history, false, model);
+    assert.equal(failed.status, 500);
+    const { error } = await failed.json();
+    assert.match(error.message, /Simulated failure while reloading/);
+    assert.equal(error.type, "acpr_error_agent");
+    assert.equal(error.code, undefined);
+    const retry = await sessionReply(chat, history, model);
+    assert.equal(retry.sessionId, start.sessionId);
+    assert.equal(retry.prompt, "Continue");
+    assert.equal(retry.model, model ?? "default");
+  });
+}
 
 for (const stream of [false, true]) {
   test(`a submitted ${stream ? "SSE" : "JSON"} fork failure preserves the resumed session`, async (t) => {
@@ -425,6 +435,40 @@ test("closing a conversation skips queued prompts and lets the active stream fin
   assert.equal((await closed).deleted, true);
   assert.equal(existsSync(chat.cwd), false);
 });
+
+for (const closeFirst of [false, true]) {
+  test(`close cleans up a stalled turn when the client disconnects ${closeFirst ? "after" : "before"} DELETE`,
+    { timeout: 15000 }, async (t) => {
+      const chat = await conversation(t, "hold-turn", { cwdIsTemp: true });
+      const response = await new Promise((resolve, reject) => {
+        const client = httpRequest(new URL("/v1/chat/completions", process.env.ACPR_TEST_URL), {
+          method: "POST",
+          headers: { Authorization: `Bearer ${chat.token}`, "Content-Type": "application/json" }
+        }, resolve);
+        client.once("error", reject);
+        client.end(JSON.stringify({ messages: [message("user", "Hold")], stream: true }));
+      });
+      const socket = response.socket;
+      t.after(() => socket.destroy());
+      const first = await readFirstSseEvent(Readable.toWeb(response).getReader());
+      const pid = Number(first.choices[0].delta.reasoning_content.match(/PID (\d+)$/)[1]);
+      const count = await conversationCount();
+      let closing;
+      if (closeFirst) {
+        closing = chat.close();
+        await waitForConversationCount(count - 1);
+      }
+
+      const disconnected = once(socket, "close");
+      socket.end();
+      await disconnected;
+      if (!closing) closing = chat.close();
+
+      assert.equal((await closing).deleted, true);
+      assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+      assert.equal(existsSync(chat.cwd), false);
+    });
+}
 
 test("a disconnected queued completion leaves the active history intact", async (t) => {
   const chat = await conversation(t, "gated-echo");
