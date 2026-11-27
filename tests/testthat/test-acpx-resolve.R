@@ -28,7 +28,7 @@ test_that("acp_path raises acpr_error_not_installed when nothing is found", {
 })
 
 test_that("the bridge finds the runtime beside a global Windows npm shim", {
-  prefix <- withr::local_tempdir()
+  prefix <- file.path(withr::local_tempdir(), ".bin")
   shim <- file.path(prefix, "acpx.cmd")
   runtime <- file.path(prefix, "node_modules", "acpx", "dist", "runtime.js")
   dir.create(dirname(runtime), recursive = TRUE)
@@ -89,13 +89,20 @@ test_that("clearing broken CLI overrides selects the managed runtime", {
   bin <- if (.Platform$OS.type == "windows") "acpx.cmd" else "acpx"
   shim <- file.path(modules, ".bin", bin)
   runtime <- file.path(modules, "acpx", "dist", "runtime.js")
+  override <- file.path(withr::local_tempdir(), "acpx.cmd")
+  file.create(override, file.path(dirname(override), "runtime.js"))
+  testthat::local_mocked_bindings(
+    acp_managed_dir = function() dirname(modules),
+    acp_which = function(cmd) override
+  )
+  withr::local_options(acpr.acpx_path = NULL)
+  withr::local_envvar(ACPR_ACPX = "")
+  expect_error(acp_acpx_runtime_path(), "acp_install", class = "acpr_error_not_installed")
   dir.create(dirname(shim), recursive = TRUE)
   dir.create(dirname(runtime), recursive = TRUE)
   file.create(shim, runtime)
-  testthat::local_mocked_bindings(acp_managed_dir = function() dirname(modules))
+  expect_identical(acp_acpx_runtime_path(), normalizePath(runtime))
 
-  override <- file.path(withr::local_tempdir(), "acpx.cmd")
-  file.create(override, file.path(dirname(override), "runtime.js"))
   withr::local_options(acpr.acpx_path = override)
   withr::local_envvar(ACPR_ACPX = override)
   expect_error(acp_acpx_runtime_path(), "acpr.acpx_path", class = "acpr_error_not_installed")

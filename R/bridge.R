@@ -12,7 +12,7 @@ acp_acpx_runtime_path <- function(call = rlang::caller_env()) {
   bin_dir <- dirname(launcher)
   runtime_dir <- if (basename(launcher) == "cli.js") {
     bin_dir
-  } else if (basename(bin_dir) == ".bin") {
+  } else if (basename(bin_dir) == ".bin" && basename(dirname(bin_dir)) == "node_modules") {
     file.path(dirname(bin_dir), "acpx", "dist")
   } else {
     file.path(bin_dir, "node_modules", "acpx", "dist")
@@ -26,7 +26,8 @@ acp_acpx_runtime_path <- function(call = rlang::caller_env()) {
     c(
       "Could not locate {.code acpx/dist/runtime.js} next to {.path {bin}}.",
       i = "Repair the selected {.code acpx} installation.",
-      i = "To use the managed copy, clear any {.code acpr.acpx_path} option and {.envvar ACPR_ACPX} environment variable."
+      i = "For a missing or broken managed copy, run {.code acp_install(force = TRUE)}.",
+      i = "To select the managed copy, clear any {.code acpr.acpx_path} option and {.envvar ACPR_ACPX} environment variable."
     ),
     class = "acpr_error_not_installed",
     call = call
