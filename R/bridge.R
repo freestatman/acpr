@@ -6,39 +6,91 @@ acp_random_token <- function(n_bytes = 24L) {
   paste(sprintf("%02x", as.integer(stats::runif(n_bytes, 0, 256))), collapse = "")
 }
 
-acp_path_component_matches <- function(path, name) {
-  component <- basename(path)
-  if (component == name) {
+acp_is_cli_entry <- function(path) {
+  name <- basename(path)
+  if (name == "cli.js") {
     return(TRUE)
   }
-  lowercase <- chartr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", component)
-  lowercase == name &&
-    identical(path, normalizePath(file.path(dirname(path), name), winslash = "/", mustWork = FALSE))
+  cli_name <- "^[cC][lL][iI][.][jJ][sS]$"
+  dir <- dirname(path)
+  grepl(cli_name, name) &&
+    acp_is_valid_file(file.path(dir, "cli.js")) &&
+    length(list.files(dir, pattern = cli_name)) == 1L
+}
+
+acp_npm_cmd_target <- function(path) {
+  header <- c(
+    "@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b",
+    ":start", "SETLOCAL", "CALL :find_dp0", "",
+    'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"',
+    ") ELSE (", '  SET "_prog=node"'
+  )
+  path_ext <- "PATHEXT=%PATHEXT:;.JS;=;%"
+  dispatch <- "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "
+  lines <- tryCatch(
+    readLines(path, n = length(header) + 5L),
+    warning = function(w) NULL,
+    error = function(e) NULL
+  )
+  if (!length(lines)) {
+    return(NULL)
+  }
+  last <- length(lines)
+  if (identical(lines[-last], c(header, paste0("  SET ", path_ext), ")", ""))) {
+    prefix <- dispatch
+  } else if (identical(lines[-last], c(header, ")", ""))) {
+    prefix <- paste0(dispatch, "set ", path_ext, " & ")
+  } else {
+    return(NULL)
+  }
+
+  if (!startsWith(lines[[last]], prefix)) {
+    return(NULL)
+  }
+  command <- substring(lines[[last]], nchar(prefix) + 1L)
+  target <- sub('^"%_prog%"  "%dp0%\\\\([^"]+)" %\\*$', "\\1", command)
+  if (identical(target, command) || grepl("^[\\\\/]|[/:<>|?*%!^]", target)) {
+    return(NULL)
+  }
+
+  file.path(dirname(path.expand(path)), chartr("\\", "/", target))
+}
+
+acp_runtime_for_launcher <- function(bin) {
+  cli <- if (grepl("[.][cC][mM][dD]$", bin)) acp_npm_cmd_target(bin) else bin
+  if (!acp_is_valid_file(cli)) {
+    return(NULL)
+  }
+  cli <- normalizePath(cli, winslash = "/", mustWork = TRUE)
+  if (!acp_is_cli_entry(cli)) {
+    return(NULL)
+  }
+
+  runtime <- file.path(dirname(cli), "runtime.js")
+  if (acp_is_valid_file(runtime)) {
+    normalizePath(runtime, mustWork = TRUE)
+  }
 }
 
 acp_acpx_runtime_path <- function(call = rlang::caller_env()) {
   bin <- acp_path(error = TRUE, call = call)
-  launcher <- normalizePath(bin, winslash = "/", mustWork = TRUE)
-  bin_dir <- dirname(launcher)
-  parent_dir <- dirname(bin_dir)
-  runtime_dir <- if (acp_path_component_matches(launcher, "cli.js")) {
-    bin_dir
-  } else if (acp_path_component_matches(bin_dir, ".bin") &&
-             acp_path_component_matches(parent_dir, "node_modules")) {
-    file.path(parent_dir, "acpx", "dist")
-  } else {
-    file.path(bin_dir, "node_modules", "acpx", "dist")
+  runtime <- acp_runtime_for_launcher(bin)
+  if (!is.null(runtime)) {
+    return(runtime)
   }
-  runtime <- file.path(runtime_dir, "runtime.js")
-  if (acp_is_valid_file(runtime)) {
-    return(normalizePath(runtime, mustWork = TRUE))
+
+  managed <- acp_managed_bin()
+  managed_hint <- if (!nzchar(managed)) {
+    "Install the managed copy with {.fn acp_install}."
+  } else if (is.null(acp_runtime_for_launcher(managed))) {
+    "Recreate the managed copy with {.fn acp_uninstall} followed by {.fn acp_install}."
   }
 
   acpr_abort(
     c(
-      "Could not locate {.code acpx/dist/runtime.js} next to {.path {bin}}.",
-      i = "Repair the selected {.code acpx} installation.",
-      i = "If you do not have a managed copy, install one with {.fn acp_install}.",
+      "Could not locate {.code acpx/dist/runtime.js} for the launcher at {.path {bin}}.",
+      i = "Repair the selected installation or point the override directly to its {.file cli.js}.",
+      if (!is.null(managed_hint)) c(i = managed_hint),
       i = "To select the managed copy, clear any {.code acpr.acpx_path} option and {.envvar ACPR_ACPX} environment variable."
     ),
     class = "acpr_error_not_installed",
