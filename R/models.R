@@ -21,11 +21,7 @@ models_acp <- function(agent = "claude", cwd = ".", profile = NULL) {
     cwd = normalizePath(cwd, mustWork = TRUE)
   )
   if (!is.null(resolved$argv)) {
-    if (length(resolved$argv) == 1L) {
-      query$agentCommand <- resolved$argv
-    } else {
-      query$agentArgv <- jsonlite::toJSON(resolved$argv)
-    }
+    query$agentCommand <- jsonlite::toJSON(acp_wire_command(resolved$argv), auto_unbox = TRUE)
   }
   overlay <- acp_profile_env(resolved$name, profile)
   if (length(overlay) > 0L) {

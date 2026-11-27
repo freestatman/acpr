@@ -11,9 +11,10 @@
 #' `permissions = "deny-all"`. Opt in to project access explicitly with `cwd`
 #' and `permissions`.
 #'
-#' Registering R tools, requesting native structured output, or sending image
-#' or document attachments raises `acpr_error_unsupported`. For schema-guided
-#' extraction from text, use [acp_structured()].
+#' Chat methods raise `acpr_error_unsupported` for R tools, native structured
+#' output, and image or document attachments. Parallel calls report rejected
+#' requests through ellmer's HTTP error handling. For schema-guided extraction
+#' from text, use [acp_structured()].
 #'
 #' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`,
 #'   `"gemini"`, `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw
@@ -36,7 +37,8 @@
 #' @param timeout Optional per-turn timeout in seconds.
 #' @param echo Passed to [ellmer::chat_openai_compatible()]. Defaults to `NULL`
 #'   (uses `ellmer`'s default `"none"`/`"output"` behaviour).
-#' @param params Optional [ellmer::params()]. Supplying model parameters raises
+#' @param params Optional [ellmer::params()]. Set `reasoning_effort` when the
+#'   agent advertises that configuration option. Unsupported parameters raise
 #'   an `acpr_error_unsupported` condition.
 #' @param chat An `ellmer::Chat` created by `chat_acp()`.
 #'
@@ -60,9 +62,15 @@ chat_acp <- function(agent = "claude",
   rlang::check_dots_empty()
   permissions <- rlang::arg_match(permissions)
 
-  if (length(params)) {
-    acpr_abort("ACP chats do not support model {.arg params}. Omit {.arg params} to continue.",
+  if (length(params) && (!is.list(params) || !identical(names(params), "reasoning_effort"))) {
+    acpr_abort("ACP chats only support {.arg params} with {.code reasoning_effort} on agents that advertise it.",
                class = "acpr_error_unsupported")
+  }
+  reasoning_effort <- if (length(params)) params$reasoning_effort
+  if (length(params) && (!is.character(reasoning_effort) || length(reasoning_effort) != 1L ||
+                       is.na(reasoning_effort) || !nzchar(reasoning_effort))) {
+    acpr_abort("{.code reasoning_effort} must be a non-empty character scalar.",
+               class = "acpr_error_usage")
   }
   resolved <- acp_resolve_agent_command(agent)
   agent_name <- resolved$name
@@ -115,7 +123,7 @@ chat_acp <- function(agent = "claude",
     "/v1/conversations",
     body = list(
       agent = agent_name,
-      agentCommand = if (is.null(agent_cmd)) NULL else if (length(agent_cmd) == 1L) agent_cmd else as.list(agent_cmd),
+      agentCommand = acp_wire_command(agent_cmd),
       agentEnv = if (length(agent_env) == 0L) NULL else as.list(agent_env),
       cwd = cwd,
       cwdIsTemp = cwd_is_temp,
@@ -124,6 +132,7 @@ chat_acp <- function(agent = "claude",
       terminal = terminal_enabled,
       systemPrompt = system_prompt,
       model = model,
+      reasoningEffort = reasoning_effort,
       resumeSessionId = resume,
       showActivity = show_activity,
       timeoutMs = if (is.null(timeout)) NULL else as.integer(round(timeout * 1000))
@@ -186,7 +195,7 @@ AcpChat <- R6::R6Class(
 
 acp_check_chat_contents <- function(turns) {
   for (turn in turns) {
-    for (content in attr(turn, "contents", exact = TRUE)) {
+    for (content in turn@contents) {
       if (inherits(content, c("ellmer::ContentImage", "ellmer::ContentPDF", "ellmer::ContentDocument",
                               "ellmer::ContentUploaded"))) {
         acpr_abort("ACP chats cannot forward images, PDFs, or other documents. Supply text instead.",

@@ -55,7 +55,8 @@ own tool calls in the assistant stream. Defaults to \code{FALSE}.}
 \item{echo}{Passed to \code{\link[ellmer:chat_openai_compatible]{ellmer::chat_openai_compatible()}}. Defaults to \code{NULL}
 (uses \code{ellmer}'s default \code{"none"}/\code{"output"} behaviour).}
 
-\item{params}{Optional \code{\link[ellmer:params]{ellmer::params()}}. Supplying model parameters raises
+\item{params}{Optional \code{\link[ellmer:params]{ellmer::params()}}. Set \code{reasoning_effort} when the
+agent advertises that configuration option. Unsupported parameters raise
 an \code{acpr_error_unsupported} condition.}
 
 \item{chat}{An \code{ellmer::Chat} created by \code{chat_acp()}.}
@@ -80,7 +81,8 @@ working directory, client filesystem and terminal callbacks off, and
 \code{permissions = "deny-all"}. Opt in to project access explicitly with \code{cwd}
 and \code{permissions}.
 
-Registering R tools, requesting native structured output, or sending image
-or document attachments raises \code{acpr_error_unsupported}. For schema-guided
-extraction from text, use \code{\link[=acp_structured]{acp_structured()}}.
+Chat methods raise \code{acpr_error_unsupported} for R tools, native structured
+output, and image or document attachments. Parallel calls report rejected
+requests through ellmer's HTTP error handling. For schema-guided extraction
+from text, use \code{\link[=acp_structured]{acp_structured()}}.
 }

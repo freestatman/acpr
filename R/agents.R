@@ -75,3 +75,7 @@ acp_resolve_agent_command <- function(agent) {
 
   list(name = norm, argv = NULL)
 }
+
+acp_wire_command <- function(command) {
+  if (length(command) > 1L) as.list(unname(command)) else unname(command)
+}

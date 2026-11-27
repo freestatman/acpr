@@ -151,17 +151,7 @@ function createConversationRuntime(cfg) {
 async function closeConversation(conv) {
   conversationsById.delete(conv.id);
   conversationsByToken.delete(conv.token);
-  if (conv.handle && conv.runtime) {
-    try {
-      await conv.runtime.close({
-        handle: conv.handle,
-        reason: "conversation-closed",
-        discardPersistentState: true
-      });
-    } catch {
-      // best effort cleanup
-    }
-  }
+  if (conv.session) await closeSession(conv, conv.session, "conversation-closed");
   if (conv.runtime && typeof conv.runtime.shutdown === "function") {
     try {
       await conv.runtime.shutdown();
@@ -175,6 +165,14 @@ async function closeConversation(conv) {
     } catch {
       // best effort cleanup
     }
+  }
+}
+
+async function closeSession(conv, session, reason) {
+  try {
+    await conv.runtime.close({ handle: session.handle, reason, discardPersistentState: true });
+  } catch {
+    // best effort cleanup
   }
 }
 
@@ -194,6 +192,7 @@ async function handleCreateConversation(req, res) {
     terminal: Boolean(body.terminal),
     systemPrompt: body.systemPrompt || null,
     model: body.model || null,
+    reasoningEffort: body.reasoningEffort || null,
     resumeSessionId: body.resumeSessionId || null,
     showActivity: Boolean(body.showActivity),
     timeoutMs: body.timeoutMs ? Number(body.timeoutMs) : null
@@ -207,16 +206,82 @@ async function handleCreateConversation(req, res) {
     cfg,
     agentName,
     runtime,
-    handle: null,
-    sessionCounter: 0,
-    turnHashes: [],
-    currentModel: cfg.model
+    session: null,
+    sessionCounter: 0
   };
+
+  if (cfg.reasoningEffort) {
+    try {
+      conv.session = await startConversationSession(conv, cfg.systemPrompt || "", cfg.model);
+    } catch (err) {
+      await closeConversation(conv);
+      sendConversationError(res, err);
+      return;
+    }
+  }
 
   conversationsById.set(id, conv);
   conversationsByToken.set(token, conv);
-
   sendJson(res, 200, { id, token });
+}
+
+function sendConversationError(res, err) {
+  const unsupported = err.code === "ACP_BACKEND_UNSUPPORTED_CONTROL";
+  sendJson(res, unsupported ? 400 : 500, {
+    error: {
+      message: err.message || String(err),
+      type: unsupported ? "acpr_error_unsupported" : "acpr_error_agent"
+    }
+  });
+}
+
+async function selectConversationModel(conv, session, model) {
+  if (!model || model === session.model) return;
+  if (!conv.runtime.setModel) {
+    throw Object.assign(new Error("This ACP runtime does not support model selection."), {
+      code: "ACP_BACKEND_UNSUPPORTED_CONTROL"
+    });
+  }
+  await conv.runtime.setModel({ handle: session.handle, model });
+  session.model = model;
+}
+
+async function startConversationSession(conv, systemPrompt, model) {
+  conv.sessionCounter += 1;
+  const ensureInput = {
+    sessionKey: `acpr-${conv.id}-${conv.sessionCounter}`,
+    agent: conv.agentName,
+    mode: "persistent",
+    cwd: conv.cfg.cwd
+  };
+  if (conv.sessionCounter === 1 && conv.cfg.resumeSessionId) {
+    ensureInput.resumeSessionId = conv.cfg.resumeSessionId;
+  }
+  if (conv.agentName === "claude" && systemPrompt) {
+    ensureInput.sessionOptions = {
+      systemPrompt: { mode: "replace", text: systemPrompt }
+    };
+  }
+
+  const handle = await conv.runtime.ensureSession(ensureInput);
+  const session = { handle, model: null, turnHashes: null, systemPrompt };
+  try {
+    await selectConversationModel(conv, session, model);
+    if (conv.cfg.reasoningEffort) {
+      const key = "reasoning_effort";
+      const capabilities = await conv.runtime.getCapabilities?.({ handle });
+      if (!conv.runtime.setConfigOption || !capabilities?.configOptionKeys?.includes(key)) {
+        throw Object.assign(new Error("This ACP session does not advertise the reasoning_effort configuration option."), {
+          code: "ACP_BACKEND_UNSUPPORTED_CONTROL"
+        });
+      }
+      await conv.runtime.setConfigOption({ handle, key, value: conv.cfg.reasoningEffort });
+    }
+  } catch (err) {
+    await closeSession(conv, session, "session-configuration-failed");
+    throw err;
+  }
+  return session;
 }
 
 async function handleChatCompletions(req, res, conv) {
@@ -245,6 +310,21 @@ async function handleChatCompletions(req, res, conv) {
   }
 
   const rawMessages = Array.isArray(body.messages) ? body.messages : [];
+  if (rawMessages.some((message) => {
+    const content = message?.content;
+    if (content == null || typeof content === "string") return false;
+    return !Array.isArray(content) || content.some((part) =>
+      typeof part !== "string" && (part?.type !== "text" || typeof part.text !== "string"));
+  })) {
+    sendJson(res, 400, {
+      error: {
+        message: "ACP chats cannot forward images, PDFs, or other documents. Supply text instead.",
+        type: "acpr_error_unsupported",
+        code: "acpr_unsupported_content"
+      }
+    });
+    return;
+  }
   const systemParts = [];
   const nonSystem = [];
 
@@ -276,68 +356,44 @@ async function handleChatCompletions(req, res, conv) {
   const latestUser = nonSystem[nonSystem.length - 1];
   const priorHashes = priorMessages.map((m) => hashMessage(m.role, m.text));
 
+  let session = conv.session;
+  conv.session = null;
   const isPrefixMatch =
-    conv.handle !== null &&
-    priorHashes.length === conv.turnHashes.length &&
-    priorHashes.every((h, idx) => h === conv.turnHashes[idx]);
-
-  let promptText = latestUser.text;
-
-  if (!isPrefixMatch) {
-    if (conv.handle) {
-      try {
-        await conv.runtime.close({
-          handle: conv.handle,
-          reason: "history-diverged",
-          discardPersistentState: true
-        });
-      } catch {
-        // ignore close failure on fork
-      }
-      conv.handle = null;
-    }
-
-    conv.sessionCounter += 1;
-    const sessionKey = `acpr-${conv.id}-${conv.sessionCounter}`;
-    const isClaude = conv.agentName === "claude";
-    const ensureInput = {
-      sessionKey,
-      agent: conv.agentName,
-      mode: "persistent",
-      cwd: conv.cfg.cwd
-    };
-
-    if (conv.sessionCounter === 1 && conv.cfg.resumeSessionId) {
-      ensureInput.resumeSessionId = conv.cfg.resumeSessionId;
-    }
-
-    if (isClaude && systemPrompt) {
-      ensureInput.sessionOptions = {
-        systemPrompt: { mode: "replace", text: systemPrompt }
-      };
-    }
-
-    conv.handle = await conv.runtime.ensureSession(ensureInput);
-    promptText = buildTranscriptPrompt(
-      isClaude ? "" : systemPrompt,
-      priorMessages,
-      latestUser.text
-    );
-  }
+    session?.turnHashes != null &&
+    session.systemPrompt === systemPrompt &&
+    priorHashes.length === session.turnHashes.length &&
+    priorHashes.every((h, idx) => h === session.turnHashes[idx]);
 
   const requestedModel = body.model && body.model !== conv.cfg.agent ? body.model : conv.cfg.model;
-  if (requestedModel && requestedModel !== conv.currentModel && typeof conv.runtime.setModel === "function") {
-    await conv.runtime.setModel({
-      handle: conv.handle,
-      model: requestedModel
-    });
-    conv.currentModel = requestedModel;
+  let promptText = latestUser.text;
+
+  try {
+    if (!isPrefixMatch) {
+      if (session && (session.turnHashes !== null || session.systemPrompt !== systemPrompt)) {
+        await closeSession(conv, session, "history-diverged");
+        session = null;
+      }
+      promptText = buildTranscriptPrompt(
+        conv.agentName === "claude" ? "" : systemPrompt,
+        priorMessages,
+        latestUser.text
+      );
+    }
+    if (session) {
+      await selectConversationModel(conv, session, requestedModel);
+    } else {
+      session = await startConversationSession(conv, systemPrompt, requestedModel);
+    }
+  } catch (err) {
+    if (session) await closeSession(conv, session, "session-configuration-failed");
+    sendConversationError(res, err);
+    return;
   }
 
   const stream = Boolean(body.stream);
   const completionId = `chatcmpl-${crypto.randomUUID()}`;
   const created = Math.floor(Date.now() / 1000);
-  const modelName = requestedModel || conv.cfg.agent;
+  const modelName = session.model || conv.cfg.agent;
 
   let assistantText = "";
   let thinkingText = "";
@@ -370,7 +426,7 @@ async function handleChatCompletions(req, res, conv) {
 
   try {
     const events = conv.runtime.runTurn({
-      handle: conv.handle,
+      handle: session.handle,
       text: promptText,
       mode: "prompt",
       requestId: crypto.randomUUID(),
@@ -413,11 +469,16 @@ async function handleChatCompletions(req, res, conv) {
       }
     }
 
-    conv.turnHashes = [
+    session.turnHashes = [
       ...priorHashes,
       hashMessage("user", latestUser.text),
       hashMessage("assistant", assistantText)
     ];
+    if (!conv.session && conversationsById.has(conv.id)) {
+      conv.session = session;
+    } else {
+      await closeSession(conv, session, "session-not-retained");
+    }
 
     if (stream) {
       if (firstChunk) {
@@ -449,6 +510,8 @@ async function handleChatCompletions(req, res, conv) {
       });
     }
   } catch (err) {
+    if (conv.session === session) conv.session = null;
+    await closeSession(conv, session, "turn-failed");
     if (stream) {
       res.write(
         `data: ${JSON.stringify({
@@ -465,7 +528,7 @@ async function handleChatCompletions(req, res, conv) {
   }
 }
 
-async function handleModels(req, res, url) {
+async function handleModels(res, url) {
   const agent = url.searchParams.get("agent") || "claude";
   const cwd = url.searchParams.get("cwd") || process.cwd();
   const agentCommand = url.searchParams.get("agentCommand") || null;
@@ -483,8 +546,7 @@ async function handleModels(req, res, url) {
   }
 
   try {
-    const agentArgv = url.searchParams.get("agentArgv");
-    const command = agentArgv ? JSON.parse(agentArgv) : agentCommand || createAgentRegistry().resolve(agent);
+    const command = agentCommand ? JSON.parse(agentCommand) : createAgentRegistry().resolve(agent);
     const inspectOpts = {
       agentCommand: command,
       cwd,
@@ -557,11 +619,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/v1/models") {
-      if (!safeEqual(bearer, CONTROL_TOKEN) && !conversationsByToken.has(bearer)) {
+      if (!safeEqual(bearer, CONTROL_TOKEN)) {
         sendJson(res, 401, { error: { message: "Unauthorized" } });
         return;
       }
-      await handleModels(req, res, url);
+      await handleModels(res, url);
       return;
     }
 

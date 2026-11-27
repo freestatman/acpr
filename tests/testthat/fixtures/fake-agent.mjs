@@ -9,6 +9,17 @@ function send(obj) {
 }
 
 let sessionCounter = 0;
+const sessions = new Map();
+
+function effortOption(value) {
+  return {
+    id: "reasoning_effort",
+    name: "Reasoning effort",
+    type: "select",
+    currentValue: value,
+    options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }]
+  };
+}
 
 rl.on("line", (line) => {
   const trimmed = line.trim();
@@ -39,20 +50,36 @@ rl.on("line", (line) => {
 
   if (method === "session/new") {
     sessionCounter += 1;
+    const sessionId = `fake-session-${sessionCounter}`;
+    sessions.set(sessionId, { model: "fake-fast", effort: "low" });
     send({
       jsonrpc: "2.0",
       id,
       result: {
-        sessionId: `fake-session-${sessionCounter}`,
+        sessionId,
         models: process.argv.includes("--models") ? {
           currentModelId: "fake-fast",
           availableModels: [
             { modelId: "fake-fast", name: "Fast" },
             { modelId: "fake-large", name: "Large" }
           ]
-        } : undefined
+        } : undefined,
+        configOptions: process.argv.includes("--effort") ? [effortOption("low")] : undefined
       }
     });
+    return;
+  }
+
+  if (method === "session/set_model" && process.argv.includes("--models")) {
+    sessions.get(params.sessionId).model = params.modelId;
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+
+  if (method === "session/set_config_option" && process.argv.includes("--effort") &&
+      params.configId === "reasoning_effort") {
+    sessions.get(params.sessionId).effort = params.value;
+    send({ jsonrpc: "2.0", id, result: { configOptions: [effortOption(params.value)] } });
     return;
   }
 
@@ -63,6 +90,11 @@ rl.on("line", (line) => {
       .filter((b) => b && b.type === "text" && typeof b.text === "string")
       .map((b) => b.text)
       .join("\n");
+    const session = sessions.get(sessionId);
+    const settings = [];
+    if (process.argv.includes("--models")) settings.push(session.model);
+    if (process.argv.includes("--effort")) settings.push(session.effort);
+    const prefix = settings.length ? `Echo (${settings.join(", ")}):` : "Echo:";
 
     if (mode === "error") {
       send({
@@ -92,7 +124,7 @@ rl.on("line", (line) => {
         sessionId,
         update: {
           sessionUpdate: "agent_message_chunk",
-          content: { type: "text", text: `Echo: ${promptText}` }
+          content: { type: "text", text: `${prefix} ${promptText}` }
         }
       }
     });

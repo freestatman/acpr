@@ -14,7 +14,7 @@ Depends:
     R (>= 4.1.0)
 Imports:
     cli,
-    ellmer,
+    ellmer (>= 0.5.0),
     httr2,
     jsonlite,
     lifecycle,
@@ -23,6 +23,8 @@ Imports:
     rlang
 Suggests:
     coro,
+    later,
+    promises,
     shiny,
     shinychat,
     testthat (>= 3.0.0),
