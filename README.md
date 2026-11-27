@@ -26,6 +26,8 @@ acpr::acp_install()   # installs the tested version of acpx for acpr
 acpr::acp_sitrep()    # shows what is installed and logged in, and how to fix the rest
 ```
 
+See `?acp_bridge` to use an existing acpx installation with chat or model discovery.
+
 ## Usage
 
 ```r

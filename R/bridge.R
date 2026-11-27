@@ -390,6 +390,25 @@ acp_bridge_request <- function(method, path, body = NULL, query = NULL, call = r
 #' first [chat_acp()] or [models_acp()] call and stops automatically when R
 #' exits or the package unloads.
 #'
+#' @details
+#' At startup, the bridge uses the first existing `acpx` launcher selected by
+#' the `acpr.acpx_path` option, the `ACPR_ACPX` environment variable, the managed
+#' installation, or `PATH`, in that order. It loads the runtime from that same
+#' installation. The bridge accepts a direct `dist/cli.js` path, a Unix symlink
+#' to that file, or a recognized npm `.cmd` shim. npm shims can point to standard
+#' global, local, or managed installs, including npm aliases.
+#'
+#' The package manifest must name `acpx`, declare `bin.acpx` as `dist/cli.js`
+#' and export `./runtime` as `./dist/runtime.js`. The manifest and its `bin`
+#' and `exports` objects must have unique keys.
+#'
+#' CLI-only calls can still use custom wrappers. For bridge calls, point the
+#' override directly to the installation's `dist/cli.js` or clear both overrides
+#' to select the managed copy. If the bridge cannot locate or load the selected
+#' runtime, startup raises `acpr_error_not_installed` with repair guidance.
+#' Use [acp_install()] to create a managed copy. If its launcher remains but
+#' the runtime is broken, use [acp_uninstall()] followed by [acp_install()].
+#'
 #' @return
 #' - `acp_bridge_status()` returns a list with `running`, `pid`, `port`, `url`,
 #'   and `conversations`.
