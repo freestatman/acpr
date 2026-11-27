@@ -9,22 +9,7 @@
 #'   `installed`.
 #' @export
 acp_agents <- function() {
-  registry <- data.frame(
-    name = c(
-      "antigravity", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
-      "cursor", "openclaw", "kiro", "kilocode", "mux"
-    ),
-    tier = c(
-      1L, 1L, 1L, 1L, 1L, 1L, 1L, 1L,
-      2L, 2L, 2L, 2L, 2L
-    ),
-    command = c(
-      "agy", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
-      "cursor-agent", "openclaw", "kiro-cli-chat", "kilo", "mux"
-    ),
-    stringsAsFactors = FALSE
-  )
-
+  registry <- acp_agent_registry()
   registry$installed <- vapply(
     seq_len(nrow(registry)),
     function(i) {
@@ -42,13 +27,31 @@ acp_agents <- function() {
   registry
 }
 
+acp_agent_registry <- function() {
+  data.frame(
+    name = c(
+      "antigravity", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
+      "cursor", "openclaw", "kiro", "kilocode", "mux"
+    ),
+    tier = c(
+      1L, 1L, 1L, 1L, 1L, 1L, 1L, 1L,
+      2L, 2L, 2L, 2L, 2L
+    ),
+    command = c(
+      "agy", "claude", "codex", "gemini", "copilot", "opencode", "qwen", "pi",
+      "cursor-agent", "openclaw", "kiro-cli-chat", "kilo", "mux"
+    ),
+    stringsAsFactors = FALSE
+  )
+}
+
 acp_normalize_agent <- function(agent) {
   if (inherits(agent, "AsIs")) {
     return(agent)
   }
   if (is.character(agent)) {
     agent <- chartr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
-                    trimws(agent, whitespace = "[\\h\\v\uFEFF]"))
+                    trimws(as.character(agent), whitespace = "[\\h\\v\uFEFF]"))
   }
   if (identical(agent, "agy")) {
     return("antigravity")
@@ -78,7 +81,7 @@ acp_resolve_agent_command <- function(agent) {
     return(list(name = "antigravity", argv = NULL))
   }
 
-  list(name = norm, argv = NULL)
+  list(name = if (norm %in% acp_agent_registry()$name) norm else agent, argv = NULL)
 }
 
 acp_resolve_bridge_agent <- function(agent) {
@@ -97,8 +100,8 @@ acp_resolve_bridge_agent <- function(agent) {
 }
 
 acp_bridge_profile_env <- function(agent, profile) {
-  if (!is.null(profile) && !agent %in% acp_agents()$name) {
-    acpr_abort("An isolated {.arg profile} requires a named agent listed by {.fn acp_agents}.",
+  if (!is.null(profile) && !agent %in% c("codex", "claude")) {
+    acpr_abort("An isolated {.arg profile} is supported for Codex and Claude Code subscription sign-ins.",
                class = "acpr_error_unsupported")
   }
   acp_profile_env(agent, profile)

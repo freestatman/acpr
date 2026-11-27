@@ -101,7 +101,7 @@ flowchart TD
 ### 5.2 Conversation mapping (stateless ellmer to stateful ACP)
 
 - ellmer resends the whole history on every request; ACP sessions keep history on the agent side.
-- Each `chat_acp()` call gets a unique conversation token. The token is both the bearer credential and the routing key.
+- Each `chat_acp()` call gets a unique conversation bearer. For resumed chats, clones and parallel calls use a separate bearer scoped to transcript replay. Closing the conversation revokes both bearers.
 - The bridge stores a fingerprint (hash) of each turn it has seen per conversation.
   - If the incoming messages extend the known prefix, send only the new user message to the existing ACP session.
   - If they diverge (`set_turns()`, `$clone()`, edited history), open a fresh ACP session and seed it with a transcript of the prior turns, then send the new message.

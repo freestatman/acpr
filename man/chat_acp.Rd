@@ -45,8 +45,8 @@ temporary directory scoped to this chat.}
 \code{"approve-reads"}, or \code{"approve-all"}.}
 
 \item{profile}{Optional path to an isolated per-user credential profile
-directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}). Requires an agent listed
-by \code{\link[=acp_agents]{acp_agents()}}.
+directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}) for a Codex or Claude
+Code subscription sign-in.
 When \code{NULL}, uses the host user's default CLI login.}
 
 \item{resume}{Optional existing ACP session ID to resume on the agent side

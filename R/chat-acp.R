@@ -34,8 +34,8 @@
 #' @param permissions Permission policy passed to `acpx`: `"deny-all"` (default),
 #'   `"approve-reads"`, or `"approve-all"`.
 #' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]). Requires an agent listed
-#'   by [acp_agents()].
+#'   directory (for example from [acp_profile_dir()]) for a Codex or Claude
+#'   Code subscription sign-in.
 #'   When `NULL`, uses the host user's default CLI login.
 #' @param resume Optional existing ACP session ID to resume on the agent side
 #'   (`resumeSessionId`). The session is opened on the first turn and released
@@ -151,10 +151,11 @@ chat_acp <- function(agent = "claude",
   acp_register_shiny_cleanup(conv$id)
 
   conv_token <- conv$token
+  detached_token <- conv$detachedToken
   if (is.null(echo) || identical(echo, c("none", "output", "all"))) {
     echo <- getOption("ellmer_echo", if (rlang::env_is_user_facing(environment())) "output" else "none")
   }
-  resume_context <- if (!is.null(resume)) new.env(parent = emptyenv())
+  request_context <- new.env(parent = emptyenv())
   new_compatible <- function(credentials, echo) {
     ellmer::chat_openai_compatible(
       base_url = paste0(info$url, "/v1"),
@@ -166,14 +167,14 @@ chat_acp <- function(agent = "claude",
     )
   }
   compatible <- new_compatible(function() {
-    if (isTRUE(resume_context$owner)) {
-      list(Authorization = paste("Bearer", conv_token), `X-ACPR-Resume-Owner` = "1")
-    } else {
+    if (isTRUE(request_context$current$original)) {
       conv_token
+    } else {
+      detached_token %||% conv_token
     }
   }, echo)
-  detached_provider <- if (!is.null(resume_context)) {
-    new_compatible(function() conv_token, "none")$get_provider()
+  detached_provider <- if (!is.null(detached_token)) {
+    new_compatible(function() detached_token, "none")$get_provider()
   }
   chat <- AcpChat$new(
     provider = compatible$get_provider(),
@@ -182,10 +183,9 @@ chat_acp <- function(agent = "claude",
     echo = if (identical(echo, "text")) "output" else echo,
     cwd = cwd,
     permissions = permissions,
-    resume_context = resume_context,
+    request_context = request_context,
     detached_provider = detached_provider
   )
-  chat$on_request_start(acp_check_chat_contents)
   attr(chat, "acpr_conversation_id") <- conv$id
   attr(chat, "acpr_agent") <- agent_name
   chat
@@ -202,7 +202,7 @@ acp_is_bridge_error <- function(error) {
   is.list(error) && isTRUE(error$type %in% c("acpr_error_unsupported", "acpr_error_agent"))
 }
 
-acp_translate_chat_error <- function(error, chat, before) {
+acp_translate_chat_error <- function(error, chat, pending) {
   if (!is.null(error$acpr_failed_turn) && identical(chat$last_turn(), error$acpr_failed_turn)) {
     turns <- chat$get_turns(include_system_prompt = TRUE)
     chat$set_turns(utils::head(turns, -2L))
@@ -210,10 +210,10 @@ acp_translate_chat_error <- function(error, chat, before) {
   if (inherits(error, "httr2_http")) {
     turns <- chat$get_turns(include_system_prompt = TRUE)
     n <- length(turns)
-    if (n == length(before) + 2L &&
+    if (length(pending) && n == length(pending) + 1L &&
         inherits(turns[[n]], "ellmer::AssistantPartialTurn") &&
-        identical(utils::head(turns, -2L), before)) {
-      chat$set_turns(before)
+        identical(utils::head(turns, -1L), pending)) {
+      chat$set_turns(utils::head(pending, -1L))
     }
     body <- tryCatch(httr2::resp_body_json(error$resp), error = function(cnd) NULL)
     bridge <- body$error
@@ -231,12 +231,11 @@ acp_check_chat_completion <- function(turn) {
   }
 }
 
-acp_with_resume_owner <- function(context, owner, expr, async) {
-  if (is.null(context)) return(force(expr))
+acp_with_chat_request <- function(context, request, expr, async) {
   scope <- function(code) {
-    previous <- context$owner
-    on.exit(context$owner <- previous)
-    context$owner <- owner
+    previous <- context$current
+    on.exit(context$current <- previous)
+    context$current <- request
     force(code)
   }
   if (!async) return(scope(expr))
@@ -278,11 +277,12 @@ AcpChat <- R6::R6Class(
   "AcpChat",
   inherit = ellmer::Chat,
   public = list(
-    initialize = function(..., cwd, permissions, resume_context, detached_provider) {
+    initialize = function(..., cwd, permissions, request_context, detached_provider) {
       super$initialize(...)
       private$safety_profile <- list(cwd = cwd, permissions = permissions)
-      private$resume_context <- resume_context
+      private$request_context <- request_context
       private$detached_provider <- detached_provider
+      super$on_request_start(function(turns) request_context$current$prepare(turns))
       super$on_request_end(acp_check_chat_completion)
     },
     get_provider = function() {
@@ -322,14 +322,18 @@ AcpChat <- R6::R6Class(
   ),
   private = list(
     safety_profile = NULL,
-    resume_context = NULL,
+    request_context = NULL,
     detached_provider = NULL,
     request = function(expr, async = FALSE) {
-      before <- self$get_turns(include_system_prompt = TRUE)
-      translate <- function(error) acp_translate_chat_error(error, self, before)
-      owner <- !is.null(attr(self, "acpr_conversation_id", exact = TRUE))
-      result <- acp_with_resume_owner(
-        private$resume_context, owner, tryCatch(withVisible(expr), error = translate), async
+      pending <- NULL
+      prepare <- function(turns) {
+        pending <<- c(self$get_turns(include_system_prompt = TRUE), utils::tail(turns, 1L))
+        acp_check_chat_contents(pending)
+      }
+      translate <- function(error) acp_translate_chat_error(error, self, pending)
+      request <- list(original = !is.null(attr(self, "acpr_conversation_id", exact = TRUE)), prepare = prepare)
+      result <- acp_with_chat_request(
+        private$request_context, request, tryCatch(withVisible(expr), error = translate), async
       )
       if (async && promises::is.promise(result$value)) {
         return(promises::catch(result$value, translate))

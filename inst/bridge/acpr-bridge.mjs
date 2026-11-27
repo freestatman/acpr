@@ -161,6 +161,7 @@ function createConversationRuntime(cfg) {
 async function closeConversation(conv) {
   conversationsById.delete(conv.id);
   conversationsByToken.delete(conv.token);
+  if (conv.detachedToken) conversationsByToken.delete(conv.detachedToken);
   if (conv.session) await closeSession(conv, conv.session, "conversation-closed");
   if (conv.runtime && typeof conv.runtime.shutdown === "function") {
     try {
@@ -192,9 +193,9 @@ async function closeSession(conv, session, reason) {
   }
 }
 
-async function retainSession(conv, session) {
+async function retainSession(conv, session, original) {
   const cached = conv.session;
-  if (conversationsById.has(conv.id) && (!cached || (session.borrowed && !cached.borrowed))) {
+  if (original && conversationsById.has(conv.id) && (!cached || (session.borrowed && !cached.borrowed))) {
     conv.session = session;
     if (cached) await closeSession(conv, cached, "session-not-retained");
   } else {
@@ -225,6 +226,7 @@ async function handleCreateConversation(req, res) {
   const conv = {
     id,
     token,
+    detachedToken: cfg.resumeSessionId ? crypto.randomBytes(24).toString("hex") : null,
     cfg,
     ...createConversationRuntime(cfg),
     session: null,
@@ -233,7 +235,8 @@ async function handleCreateConversation(req, res) {
 
   conversationsById.set(id, conv);
   conversationsByToken.set(token, conv);
-  sendJson(res, 200, { id, token });
+  if (conv.detachedToken) conversationsByToken.set(conv.detachedToken, conv);
+  sendJson(res, 200, { id, token, detachedToken: conv.detachedToken });
 }
 
 function conversationError(err) {
@@ -294,9 +297,9 @@ async function configureSession(conv, session, model) {
   session.selection = model;
 }
 
-async function startConversationSession(conv, systemPrompt, ownsResume) {
+async function startConversationSession(conv, systemPrompt, original) {
   conv.sessionCounter += 1;
-  const resumeSessionId = ownsResume ? conv.cfg.resumeSessionId || undefined : undefined;
+  const resumeSessionId = original ? conv.cfg.resumeSessionId || undefined : undefined;
   if (resumeSessionId) conv.cfg.resumeSessionId = null;
   const ensureInput = {
     sessionKey: `acpr-${conv.id}-${conv.sessionCounter}`,
@@ -320,7 +323,7 @@ async function startConversationSession(conv, systemPrompt, ownsResume) {
   }
 }
 
-async function handleChatCompletions(req, res, conv) {
+async function handleChatCompletions(req, res, conv, original) {
   const body = await readJsonBody(req);
 
   const rawMessages = Array.isArray(body.messages) ? body.messages : [];
@@ -391,16 +394,13 @@ async function handleChatCompletions(req, res, conv) {
   const latestUser = nonSystem[nonSystem.length - 1];
   const priorHashes = priorMessages.map((m) => hashMessage(m.role, m.text));
 
-  const cached = conv.session;
-  const ownsResume = req.headers["x-acpr-resume-owner"] === "1";
-  const canReuse = !cached?.borrowed || ownsResume;
+  const cached = original ? conv.session : null;
   const isPrefixMatch =
-    canReuse &&
     cached?.turnHashes != null &&
     cached.systemPrompt === systemPrompt &&
     priorHashes.length === cached.turnHashes.length &&
     priorHashes.every((h, idx) => h === cached.turnHashes[idx]);
-  const isUnusedBorrowed = canReuse && cached?.borrowed && cached.turnHashes === null;
+  const isUnusedBorrowed = cached?.borrowed && cached.turnHashes === null;
 
   const requestedModel = body.model && body.model !== "acpr/default" ? body.model : null;
   let session;
@@ -415,12 +415,12 @@ async function handleChatCompletions(req, res, conv) {
       conv.session = null;
       await closeSession(conv, cached, "history-diverged");
     }
-    session ??= await startConversationSession(conv, systemPrompt, ownsResume);
+    session ??= await startConversationSession(conv, systemPrompt, original);
     await configureSession(conv, session, requestedModel);
     statusBefore = await conv.runtime.getStatus({ handle: session.handle });
   } catch (err) {
     if (session && (session.borrowed || isPrefixMatch)) {
-      await retainSession(conv, session);
+      await retainSession(conv, session, original);
     } else if (session) {
       await closeSession(conv, session, "session-configuration-failed");
     }
@@ -530,7 +530,7 @@ async function handleChatCompletions(req, res, conv) {
       hashMessage("user", latestUser.text),
       hashMessage("assistant", assistantText)
     ];
-    await retainSession(conv, session);
+    await retainSession(conv, session, original);
 
     if (stream) {
       if (firstChunk) {
@@ -570,9 +570,9 @@ async function handleChatCompletions(req, res, conv) {
         session.failure = `Resumed ACP turn failed after submission: ${error.message} Reopen the native session to continue.`;
         error.message = session.failure;
       }
-      await retainSession(conv, session);
+      await retainSession(conv, session, original);
     } else if (isPrefixMatch && !promptSubmitted) {
-      await retainSession(conv, session);
+      await retainSession(conv, session, original);
     } else {
       await closeSession(conv, session, "turn-failed");
     }
@@ -691,7 +691,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 401, { error: { message: "Unknown conversation token" } });
         return;
       }
-      await handleChatCompletions(req, res, conv);
+      await handleChatCompletions(req, res, conv, bearer === conv.token);
       return;
     }
 

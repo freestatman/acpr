@@ -24,15 +24,16 @@ test_that("chat_acp validates arguments", {
   expect_error(chat_acp("claude", cwd = "/nonexistent-acpr-dir-xyz"), class = "acpr_error_usage")
 })
 
-test_that("unlisted agent names and custom commands require the default credential context", {
+test_that("chat and discovery reject profiles without a credential-directory mapping", {
   profile <- file.path(withr::local_tempdir(), "profile")
   local_mocked_bindings(
     acp_bridge_start = function() stop("Unexpected bridge launch"),
     acp_bridge_request = function(...) stop("Unexpected bridge request")
   )
-  for (agent in list("codex-acp", I("node adapter.mjs"), I(c("node", "adapter.mjs")), I(list("adapter")))) {
-    expect_error(chat_acp(agent, profile = profile), "named agent", class = "acpr_error_unsupported")
-    expect_error(models_acp(agent, profile = profile), "named agent", class = "acpr_error_unsupported")
+  for (agent in list("gemini", "qwen", "pi", "copilot", "agy", "codex-acp",
+                     I("node adapter.mjs"), I(c("node", "adapter.mjs")), I(list("adapter")))) {
+    expect_error(chat_acp(agent, profile = profile), class = "acpr_error_unsupported")
+    expect_error(models_acp(agent, profile = profile), class = "acpr_error_unsupported")
   }
   expect_false(dir.exists(profile))
 })
@@ -47,13 +48,24 @@ test_that("chat and discovery preserve profile identity and explicit one-element
     }
   )
   profile <- withr::local_tempdir()
-  chat_acp(" CoDeX ", profile = profile)
-  models_acp(" CoDeX ", profile = profile)
+  chat_acp(c(adapter = " CoDeX "), profile = profile)
+  models_acp(c(adapter = " CoDeX "), profile = profile)
   expect_identical(requests[["/v1/conversations"]]$agent, "codex")
   expect_identical(requests[["/v1/conversations"]]$agentEnv, list(CODEX_HOME = normalizePath(profile)))
   expect_identical(requests[["/v1/models"]]$agent, "codex")
   expect_identical(jsonlite::fromJSON(requests[["/v1/models"]]$agentEnv),
                    list(CODEX_HOME = normalizePath(profile)))
+
+  chat_acp("Claude", profile = profile)
+  models_acp("Claude", profile = profile)
+  expect_identical(requests[["/v1/conversations"]]$agentEnv, list(CLAUDE_CONFIG_DIR = normalizePath(profile)))
+  expect_identical(jsonlite::fromJSON(requests[["/v1/models"]]$agentEnv),
+                   list(CLAUDE_CONFIG_DIR = normalizePath(profile)))
+
+  chat_acp(" ./LocalAdapter")
+  models_acp(" ./LocalAdapter")
+  expect_identical(requests[["/v1/conversations"]]$agent, " ./LocalAdapter")
+  expect_identical(requests[["/v1/models"]]$agent, " ./LocalAdapter")
 
   executable <- "C:/Program Files/ACP Agent/agent.exe"
   chat_acp(I(list(executable)))
@@ -315,6 +327,26 @@ test_that("HTTP model rejections preserve chat history and the warm owned sessio
   expect_identical(chat$get_turns(), turns)
   chat$set_model("fake-fast")
   expect_identical(as.character(chat$chat("recall")), "first")
+
+  compacted <- list(ellmer::UserTurn("summary"), ellmer::AssistantTurn("acknowledged"))
+  chat$on_request_start(function(turns) {
+    force(turns)
+    chat$set_turns(compacted)
+  })
+  chat$set_model("no-such-model")
+  expect_error(chat$chat("echo rejected after compaction", echo = "output"),
+               "no-such-model", class = "acpr_error_unsupported")
+  expect_identical(chat$get_turns(), compacted)
+  chat$set_turns(turns)
+  expect_error(coro::collect(chat$stream("stream rejected after compaction")),
+               "no-such-model", class = "acpr_error_unsupported")
+  expect_identical(chat$get_turns(), compacted)
+  chat$set_turns(turns)
+  expect_error(await_chat_result(coro::async_collect(chat$stream_async("async rejected after compaction"))),
+               "no-such-model", class = "acpr_error_unsupported")
+  expect_identical(chat$get_turns(), compacted)
+  chat$set_model("fake-fast")
+  expect_match(as.character(chat$chat("continue")), "User: summary", fixed = TRUE)
 })
 
 test_that("resumed sessions load lazily and survive rejected model changes", {
@@ -367,6 +399,35 @@ test_that("resumed sessions load lazily and survive rejected model changes", {
   expect_identical(vapply(borrowed, function(record) record$event, character(1)), c("load", rep("prompt", 5)))
   expect_identical(vapply(borrowed[-1], function(record) record$prompt, character(1)),
                    c(first_prompt, "continued", "restored", "recall", "fail borrowed stream"))
+})
+
+test_that("resumed conversations issue distinct credentials and revoke both on close", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  on.exit(acp_bridge_stop(), add = TRUE)
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  events <- file.path(withr::local_tempdir(), "session-events")
+  info <- acp_bridge_start()
+  conv <- acp_bridge_request("POST", "/v1/conversations", body = list(
+    agentCommand = list("node", fixture, "--resume", events),
+    cwd = withr::local_tempdir(), resumeSessionId = "borrowed-session"
+  ))
+  complete <- function(token, prompt) {
+    httr2::request(paste0(info$url, "/v1/chat/completions")) |>
+      httr2::req_auth_bearer_token(token) |>
+      httr2::req_body_json(list(messages = list(list(role = "user", content = prompt)))) |>
+      httr2::req_error(is_error = function(resp) FALSE) |>
+      httr2::req_perform()
+  }
+  reply <- function(response) httr2::resp_body_json(response)$choices[[1L]]$message$content
+  expect_true(is.character(conv$detachedToken) && nzchar(conv$detachedToken))
+  expect_false(identical(conv$token, conv$detachedToken))
+  expect_match(reply(complete(conv$detachedToken, "detached")), "detached$")
+  expect_false(any(vapply(read_adapter_events(events), function(record) record$event == "load", logical(1))))
+  expect_identical(reply(complete(conv$token, "recall")), "native seed")
+  expect_match(reply(complete(conv$detachedToken, "detached again")), "^Echo: detached again$")
+  expect_true(acp_bridge_request("DELETE", paste0("/v1/conversations/", conv$id))$deleted)
+  expect_equal(httr2::resp_status(complete(conv$token, "closed")), 401)
+  expect_equal(httr2::resp_status(complete(conv$detachedToken, "closed")), 401)
 })
 
 test_that("completions report the confirmed model ID for an acpx alias", {
@@ -470,4 +531,18 @@ test_that("ACP chats reject unsupported ellmer features with actionable conditio
   expect_error(chat$chat("continue"), "tool calls or results", class = unsupported)
   expect_error(ellmer::parallel_chat(chat, list("continue"), on_error = "stop"),
                "tool calls or results", class = "httr2_http_400")
+
+  remove_tools <- chat$on_request_start(function(turns) {
+    force(turns)
+    chat$set_turns(list())
+  })
+  expect_identical(as.character(chat$chat("clean history")), "Echo: clean history")
+  remove_tools()
+  upload <- ellmer::ContentUploaded(uri = "file-test", mime_type = "image/png", provider = "test")
+  chat$on_request_start(function(turns) {
+    force(turns)
+    chat$set_turns(list(ellmer::UserTurn(list(upload)), ellmer::AssistantTurn("seen")))
+  })
+  expect_error(await_chat_result(chat$chat_async("edited history")), "cannot forward images",
+               class = unsupported)
 })
