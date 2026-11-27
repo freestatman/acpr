@@ -8,23 +8,25 @@ acp_random_token <- function(n_bytes = 24L) {
 
 acp_acpx_runtime_path <- function(call = rlang::caller_env()) {
   bin <- acp_path(error = TRUE, call = call)
-  bin_dir <- dirname(normalizePath(bin, mustWork = TRUE))
-  candidates <- c(
-    file.path(bin_dir, "runtime.js"),                                # dist/cli.js
-    file.path(bin_dir, "node_modules", "acpx", "dist", "runtime.js"), # global npm shim
-    file.path(dirname(bin_dir), "acpx", "dist", "runtime.js"),        # node_modules/.bin
-    file.path(dirname(bin_dir), "dist", "runtime.js")
-  )
-  for (cand in candidates) {
-    if (acp_is_valid_file(cand)) {
-      return(normalizePath(cand, mustWork = TRUE))
-    }
+  launcher <- normalizePath(bin, mustWork = TRUE)
+  bin_dir <- dirname(launcher)
+  runtime_dir <- if (basename(launcher) == "cli.js") {
+    bin_dir
+  } else if (basename(bin_dir) == ".bin") {
+    file.path(dirname(bin_dir), "acpx", "dist")
+  } else {
+    file.path(bin_dir, "node_modules", "acpx", "dist")
+  }
+  runtime <- file.path(runtime_dir, "runtime.js")
+  if (acp_is_valid_file(runtime)) {
+    return(normalizePath(runtime, mustWork = TRUE))
   }
 
   acpr_abort(
     c(
       "Could not locate {.code acpx/dist/runtime.js} next to {.path {bin}}.",
-      i = "Run {.fn acp_install} to install the managed {.code acpx} package."
+      i = "Repair the selected {.code acpx} installation.",
+      i = "To use the managed copy, clear any {.code acpr.acpx_path} option and {.envvar ACPR_ACPX} environment variable."
     ),
     class = "acpr_error_not_installed",
     call = call
