@@ -179,12 +179,13 @@ async function closeConversation(conv) {
   conversationsById.delete(conv.id);
 }
 
-async function retireSession(conv, session, reason) {
+async function retireSession(conv, session, reason, survivor) {
+  const backendId = session.handle.backendSessionId;
   try {
     await conv.runtime.close({
       handle: session.handle,
       reason,
-      discardPersistentState: true
+      discardPersistentState: !backendId || backendId !== survivor?.handle.backendSessionId
     });
   } catch {
     // best effort cleanup
@@ -441,7 +442,7 @@ async function handleChatCompletions(body, res, conv) {
     const result = await turn.result;
     await promptStarted;
     if (result.status !== "completed") {
-      throw Object.assign(new Error(result.error?.message || "ACP turn cancelled"), result.error);
+      throw new Error(result.error?.message || "ACP turn cancelled");
     }
 
     session.hashes = [
@@ -451,7 +452,7 @@ async function handleChatCompletions(body, res, conv) {
     ];
 
     if (session !== conv.session) {
-      await retireSession(conv, committed, "history-diverged");
+      await retireSession(conv, committed, "history-diverged", session);
       conv.session = session;
     }
 
@@ -487,10 +488,11 @@ async function handleChatCompletions(body, res, conv) {
   } catch (err) {
     const setupError = (await promptStarted) ?? err;
     if (session !== conv.session) {
-      await retireSession(conv, session, "replacement-failed");
+      await retireSession(conv, session, "replacement-failed", conv.session);
     } else if (session && !session.resumed && setupError.detailCode === "SESSION_RESUME_REQUIRED" &&
-        !setupError.cause &&
-        setupError.message.endsWith(": agent does not support session/resume or session/load")) {
+        ([-32001, -32002].includes(setupError.cause?.code) ||
+          (!setupError.cause &&
+            setupError.message.endsWith(": agent does not support session/resume or session/load")))) {
       session.hashes = [];
     }
     const error = session?.resumed && session.hashes.length === 0

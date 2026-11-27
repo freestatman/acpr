@@ -23,6 +23,7 @@ Imports:
     rlang
 Suggests:
     coro,
+    later,
     shiny,
     shinychat,
     testthat (>= 3.0.0),

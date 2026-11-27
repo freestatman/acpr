@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { randomUUID } from "node:crypto";
-import { existsSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 
 const mode = process.env.FAKE_AGENT_MODE || "echo";
-const reportsSession = mode === "session" || mode === "local-session";
+const reportsSession = ["session", "local-session", "missing-session", "shared-session"].includes(mode);
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 function send(obj) {
@@ -17,6 +17,7 @@ let permissionPrompt;
 const sessionModels = new Map();
 const sessionPrompts = new Map();
 const failNextLoad = path.join(process.cwd(), "fail-next-load");
+const closedSession = path.join(process.cwd(), "closed-session");
 
 if (mode === "hold-turn") {
   process.on("SIGTERM", () => {});
@@ -84,7 +85,10 @@ rl.on("line", (line) => {
       id,
       result: {
         protocolVersion: params?.protocolVersion ?? 1,
-        agentCapabilities: { loadSession: mode === "session" },
+        agentCapabilities: {
+          loadSession: reportsSession && mode !== "local-session",
+          ...(mode === "shared-session" && { sessionCapabilities: { close: {} } })
+        },
         agentInfo: { name: "acpr-fake-agent", version: "0.1.0" },
         authMethods: []
       }
@@ -94,8 +98,11 @@ rl.on("line", (line) => {
 
   if (method === "session/new" || method === "session/load") {
     if (method === "session/load" && existsSync(failNextLoad)) {
-      unlinkSync(failNextLoad);
-      send({ jsonrpc: "2.0", id, error: { code: -32000, message: "Simulated failure while reloading" } });
+      const error = mode === "missing-session"
+        ? { code: -32002, message: "Session not found" }
+        : { code: -32000, message: "Simulated failure while reloading" };
+      if (mode !== "missing-session") unlinkSync(failNextLoad);
+      send({ jsonrpc: "2.0", id, error });
       return;
     }
     const sessionId = method === "session/load" ? params.sessionId : randomUUID();
@@ -117,6 +124,12 @@ rl.on("line", (line) => {
     return;
   }
 
+  if (method === "session/close" && mode === "shared-session") {
+    writeFileSync(closedSession, params.sessionId);
+    send({ jsonrpc: "2.0", id, result: {} });
+    return;
+  }
+
   if (method === "session/set_model") {
     sessionModels.set(params.sessionId, params.modelId);
     send({ jsonrpc: "2.0", id, result: {} });
@@ -125,6 +138,11 @@ rl.on("line", (line) => {
 
   if (method === "session/prompt") {
     const sessionId = params.sessionId;
+    if (mode === "shared-session" && existsSync(closedSession) &&
+        readFileSync(closedSession, "utf8") === sessionId) {
+      send({ jsonrpc: "2.0", id, error: { code: -32002, message: "Session already closed" } });
+      return;
+    }
     const promptBlocks = Array.isArray(params?.prompt) ? params.prompt : [];
     const promptText = promptBlocks
       .filter((b) => b && b.type === "text" && typeof b.text === "string")
@@ -191,6 +209,9 @@ rl.on("line", (line) => {
       })
       : `Echo: ${promptText}`;
     if (mode === "gated-echo" && promptText === "First") {
+      afterRelease("release-turn", () => finishPrompt(id, sessionId, answer));
+    } else if (reportsSession && promptText === "Hold original async") {
+      writeFileSync(path.join(process.cwd(), "async-turn-held"), "");
       afterRelease("release-turn", () => finishPrompt(id, sessionId, answer));
     } else {
       finishPrompt(id, sessionId, answer);

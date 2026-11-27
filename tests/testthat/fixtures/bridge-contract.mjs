@@ -251,6 +251,33 @@ test("retrying the first resumed turn preserves the session and its unsubmitted 
   assert.equal(reply.prompt, "System instructions:\nBe concise.\n\nContinue");
 });
 
+test("replacing a prepared resume handle keeps the shared backend session open", async (t) => {
+  const resumeSessionId = "existing-session";
+  const chat = await conversation(t, "shared-session", { resumeSessionId, model: "unavailable" });
+  const first = message("user", "Continue");
+  const original = message("system", "Original instructions");
+  const edited = message("system", "Edited instructions");
+  const closed = path.join(chat.cwd, "closed-session");
+
+  for (const system of [original, edited]) {
+    const rejected = await chat.complete([system, first]);
+    assert.equal(rejected.status, 500);
+    assert.equal((await rejected.json()).error.type, "acpr_error_agent");
+    assert.equal(existsSync(closed), false);
+  }
+
+  const reply = await sessionReply(chat, [edited, first], "model-a");
+  assert.equal(reply.sessionId, resumeSessionId);
+  assert.equal(reply.prompt, "System instructions:\nEdited instructions\n\nContinue");
+  assert.equal(existsSync(closed), false);
+  const next = await sessionReply(chat, [edited, first, reply.assistant, message("user", "Next")], "model-a");
+  assert.equal(next.sessionId, resumeSessionId);
+  assert.equal(next.prompt, "Next");
+
+  assert.equal((await chat.close()).deleted, true);
+  assert.equal(await readFile(closed, "utf8"), resumeSessionId);
+});
+
 test("a rejected fork preserves the committed resumed session", async (t) => {
   const resumeSessionId = "existing-session";
   const chat = await conversation(t, "session", { resumeSessionId, model: "model-a" });
@@ -305,19 +332,23 @@ async function expectInterruptedAnswer(chat, messages) {
   }, { name: "TypeError" });
 }
 
-for (const changeModel of [false, true]) {
-  test(`a local chat reseeds after losing its agent during ${changeModel ? "model selection" : "prompt setup"}`, async (t) => {
-    const chat = await conversation(t, "local-session");
+for (const [mode, reason, model] of [
+  ["local-session", /agent does not support session\/resume or session\/load/],
+  ["local-session", /agent does not support session\/resume or session\/load/, "model-b"],
+  ["missing-session", /Session not found/],
+  ["missing-session", /Session not found/, "model-b"]
+]) {
+  test(`a ${mode} chat reseeds after continuity fails during ${model ? "model selection" : "prompt setup"}`, async (t) => {
+    const chat = await conversation(t, mode);
     const first = message("user", "Disconnect after this turn");
     const start = await sessionReply(chat, [first]);
     await waitForAgentExit(chat);
 
     const history = [first, start.assistant, message("user", "Continue")];
-    const model = changeModel ? "model-b" : undefined;
     const failed = await chat.complete(history, true, model);
     assert.equal(failed.status, 500);
     const { error } = await failed.json();
-    assert.match(error.message, /agent does not support session\/resume or session\/load/);
+    assert.match(error.message, reason);
     assert.equal(error.code, undefined);
 
     const retry = await sessionReply(chat, history, model);
@@ -327,6 +358,22 @@ for (const changeModel of [false, true]) {
     assert.equal(retry.model, model ?? "default");
   });
 }
+
+test("a definitive reload failure does not replace a borrowed session", async (t) => {
+  const chat = await conversation(t, "missing-session", { resumeSessionId: "existing-session" });
+  const first = message("user", "Disconnect after this turn");
+  const start = await sessionReply(chat, [first]);
+  await waitForAgentExit(chat);
+
+  const history = [first, start.assistant, message("user", "Continue")];
+  for (const stream of [false, true]) {
+    const failed = await chat.complete(history, stream);
+    assert.equal(failed.status, 500);
+    const { error } = await failed.json();
+    assert.match(error.message, /Session not found/);
+    assert.equal(error.code, undefined);
+  }
+});
 
 for (const [resumeSessionId, model] of [
   [undefined, undefined], [undefined, "model-b"], ["existing-session", undefined]

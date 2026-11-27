@@ -149,3 +149,52 @@ test_that("public streams interrupt failed replacement and local turns", {
     }
   }
 })
+
+test_that("overlapping public async calls reseed a divergent clone", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  acp_bridge_stop()
+  on.exit(acp_bridge_stop(), add = TRUE)
+  withr::local_envvar(c(FAKE_AGENT_MODE = "session"))
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  cwd <- withr::local_tempdir()
+  chat <- chat_acp(
+    I(c(acp_node_path(), fixture)),
+    system_prompt = "Original instructions", cwd = cwd, echo = "none", timeout = 20
+  )
+  first <- as.character(chat$chat("First"))
+  clone <- chat$clone()
+  clone$set_system_prompt("Clone instructions")
+  results <- new.env(parent = emptyenv())
+  capture <- function(promise, name) {
+    record <- function(value) results[[name]] <- value
+    promise$then(onFulfilled = record, onRejected = record)
+  }
+  wait_for <- function(ready) {
+    deadline <- Sys.time() + 15
+    while (!ready() && Sys.time() < deadline) later::run_now(0.05)
+    expect_true(ready())
+  }
+
+  capture(chat$chat_async("Hold original async"), "original")
+  wait_for(function() file.exists(file.path(cwd, "async-turn-held")))
+  clone_started <- FALSE
+  clone$on_request_start(function(turns) {
+    clone_started <<- TRUE
+  })
+  capture(clone$chat_async("Continue clone"), "clone")
+  wait_for(function() clone_started)
+  expect_length(ls(results), 0L)
+  file.create(file.path(cwd, "release-turn"))
+
+  wait_for(function() length(ls(results)) == 2L)
+  if (inherits(results$original, "error")) stop(results$original)
+  if (inherits(results$clone, "error")) stop(results$clone)
+  original <- jsonlite::fromJSON(results$original)
+  divergent <- jsonlite::fromJSON(results$clone)
+  expect_identical(original$prompt, "Hold original async")
+  expect_false(identical(divergent$sessionId, original$sessionId))
+  expect_identical(divergent$prompt, paste0(
+    "System instructions:\nClone instructions\n\nPrevious conversation:\n",
+    "User: First\n\nAssistant: ", first, "\n\nContinue clone"
+  ))
+})
