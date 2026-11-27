@@ -128,6 +128,36 @@ function agentCommandForPlatform(command) {
     : command;
 }
 
+function agentEnvironmentOptions(agent, agentEnv) {
+  if (!agentEnv || Object.keys(agentEnv).length === 0) return {};
+  if (agent !== "claude" || !agentEnv.CLAUDE_CONFIG_DIR) return { agentProcessEnv: agentEnv };
+
+  const blocked = [
+    "CLAUDE_CONFIG_DIR",
+    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_PROFILE"
+  ];
+  for (const name of Object.keys(process.env)) {
+    const key = process.platform === "win32" ? name.toUpperCase() : name;
+    if (!key.startsWith("ACPX_AUTH_")) continue;
+    const target = key.slice("ACPX_AUTH_".length).trim()
+      .replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase();
+    if (blocked.includes(target)) {
+      throw Object.assign(new Error("An acpx authentication grant conflicts with the isolated Claude profile."), {
+        code: "ACP_BACKEND_UNSUPPORTED_CONTROL"
+      });
+    }
+  }
+  return { agentProcessEnv: agentEnv, agentProcessEnvBlock: blocked };
+}
+
 function createConversationRuntime(cfg) {
   const overrides = {};
   let agentName = cfg.agent;
@@ -138,7 +168,7 @@ function createConversationRuntime(cfg) {
   const agentRegistry = createAgentRegistry({ overrides });
   const sessionStore = new MemorySessionStore();
 
-  const runtimeOpts = {
+  const runtime = createAcpRuntime({
     cwd: cfg.cwd,
     sessionStore,
     agentRegistry,
@@ -146,14 +176,9 @@ function createConversationRuntime(cfg) {
     nonInteractivePermissions: "deny",
     fs: cfg.fs === true,
     terminal: cfg.terminal === true,
-    timeoutMs: cfg.timeoutMs || undefined
-  };
-
-  if (cfg.agentEnv && typeof cfg.agentEnv === "object" && Object.keys(cfg.agentEnv).length > 0) {
-    runtimeOpts.agentProcessEnv = cfg.agentEnv;
-  }
-
-  const runtime = createAcpRuntime(runtimeOpts);
+    timeoutMs: cfg.timeoutMs || undefined,
+    ...agentEnvironmentOptions(cfg.agent, cfg.agentEnv)
+  });
 
   return { runtime, agentName, sessionStore };
 }
@@ -161,7 +186,7 @@ function createConversationRuntime(cfg) {
 async function closeConversation(conv) {
   conversationsById.delete(conv.id);
   conversationsByToken.delete(conv.token);
-  if (conv.detachedToken) conversationsByToken.delete(conv.detachedToken);
+  conversationsByToken.delete(conv.detachedToken);
   if (conv.session) await closeSession(conv, conv.session, "conversation-closed");
   if (conv.runtime && typeof conv.runtime.shutdown === "function") {
     try {
@@ -226,7 +251,7 @@ async function handleCreateConversation(req, res) {
   const conv = {
     id,
     token,
-    detachedToken: cfg.resumeSessionId ? crypto.randomBytes(24).toString("hex") : null,
+    detachedToken: crypto.randomBytes(24).toString("hex"),
     cfg,
     ...createConversationRuntime(cfg),
     session: null,
@@ -235,7 +260,7 @@ async function handleCreateConversation(req, res) {
 
   conversationsById.set(id, conv);
   conversationsByToken.set(token, conv);
-  if (conv.detachedToken) conversationsByToken.set(conv.detachedToken, conv);
+  conversationsByToken.set(conv.detachedToken, conv);
   sendJson(res, 200, { id, token, detachedToken: conv.detachedToken });
 }
 
@@ -603,16 +628,15 @@ async function handleModels(res, url) {
     }
   }
 
+  const environmentOptions = agentEnvironmentOptions(agent, agentEnv);
   try {
     const command = agentCommand ? JSON.parse(agentCommand) : createAgentRegistry().resolve(agent);
     const inspectOpts = {
       agentCommand: agentCommandForPlatform(command),
       cwd,
-      timeoutMs: 30000
+      timeoutMs: 30000,
+      ...environmentOptions
     };
-    if (agentEnv && Object.keys(agentEnv).length > 0) {
-      inspectOpts.agentProcessEnv = agentEnv;
-    }
 
     const models = await inspectAgentModels(inspectOpts);
 
@@ -697,6 +721,10 @@ const server = http.createServer(async (req, res) => {
 
     sendJson(res, 404, { error: { message: `Not found: ${req.method} ${url.pathname}` } });
   } catch (err) {
+    if (err.code === "ACP_BACKEND_UNSUPPORTED_CONTROL") {
+      sendJson(res, 400, { error: conversationError(err) });
+      return;
+    }
     sendJson(res, 500, { error: { message: err.message || String(err) } });
   }
 });

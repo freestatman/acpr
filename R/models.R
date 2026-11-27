@@ -7,7 +7,8 @@
 #' @param cwd Optional working directory for inspection. Defaults to `"."`.
 #' @param profile Optional path to an isolated per-user credential profile
 #'   directory (for example from [acp_profile_dir()]) for a Codex or Claude
-#'   Code subscription sign-in.
+#'   Code subscription sign-in. For Claude Code, the bridge blocks inherited
+#'   credential overrides and rejects conflicting protected acpx grants.
 #'
 #' @return A `data.frame` with columns `id` and `name`.
 #' @export

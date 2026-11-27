@@ -35,13 +35,12 @@
 #'   `"approve-reads"`, or `"approve-all"`.
 #' @param profile Optional path to an isolated per-user credential profile
 #'   directory (for example from [acp_profile_dir()]) for a Codex or Claude
-#'   Code subscription sign-in.
+#'   Code subscription sign-in. For Claude Code, the bridge blocks inherited
+#'   credential overrides and rejects conflicting protected acpx grants.
 #'   When `NULL`, uses the host user's default CLI login.
 #' @param resume Optional existing ACP session ID to resume on the agent side
 #'   (`resumeSessionId`). The session is opened on the first turn and released
-#'   locally when ACPR retires the handle. Clones and parallel requests replay
-#'   the R-visible transcript in separate sessions. Their native handles can
-#'   be retired between turns while the original retains the resumed session.
+#'   locally when ACPR retires the handle.
 #' @param show_activity If `TRUE`, include short status lines for the agent's
 #'   own tool calls in the assistant stream. Defaults to `FALSE`.
 #' @param timeout Optional per-turn timeout in seconds.
@@ -52,6 +51,11 @@
 #'   `acpr_error_unsupported`. The bridge checks adapter support when sending
 #'   a turn.
 #' @param chat An `ellmer::Chat` created by `chat_acp()`.
+#'
+#' @details
+#' Clones and parallel requests replay the R-visible transcript in separate
+#' sessions, which are retired after each request. The original chat keeps
+#' its own native session.
 #'
 #' @return
 #' - `chat_acp()` returns an `ellmer::Chat` R6 object.
@@ -170,12 +174,10 @@ chat_acp <- function(agent = "claude",
     if (isTRUE(request_context$current$original)) {
       conv_token
     } else {
-      detached_token %||% conv_token
+      detached_token
     }
   }, echo)
-  detached_provider <- if (!is.null(detached_token)) {
-    new_compatible(function() detached_token, "none")$get_provider()
-  }
+  detached_provider <- new_compatible(function() detached_token, "none")$get_provider()
   chat <- AcpChat$new(
     provider = compatible$get_provider(),
     model = compatible$get_model_object(),
@@ -286,7 +288,7 @@ AcpChat <- R6::R6Class(
       super$on_request_end(acp_check_chat_completion)
     },
     get_provider = function() {
-      private$detached_provider %||% super$get_provider()
+      private$detached_provider
     },
     on_request_end = function(callback) {
       unregister <- super$on_request_end(callback)

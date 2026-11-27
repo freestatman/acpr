@@ -19,7 +19,8 @@ A simple scalar command on Windows is split on whitespace.
 
 \item{profile}{Optional path to an isolated per-user credential profile
 directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}) for a Codex or Claude
-Code subscription sign-in.}
+Code subscription sign-in. For Claude Code, the bridge blocks inherited
+credential overrides and rejects conflicting protected acpx grants.}
 }
 \value{
 A \code{data.frame} with columns \code{id} and \code{name}.

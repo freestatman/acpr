@@ -49,10 +49,6 @@ acp_normalize_agent <- function(agent) {
   if (inherits(agent, "AsIs")) {
     return(agent)
   }
-  if (is.character(agent)) {
-    agent <- chartr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
-                    trimws(as.character(agent), whitespace = "[\\h\\v\uFEFF]"))
-  }
   if (identical(agent, "agy")) {
     return("antigravity")
   }
@@ -81,7 +77,7 @@ acp_resolve_agent_command <- function(agent) {
     return(list(name = "antigravity", argv = NULL))
   }
 
-  list(name = if (norm %in% acp_agent_registry()$name) norm else agent, argv = NULL)
+  list(name = norm, argv = NULL)
 }
 
 acp_resolve_bridge_agent <- function(agent) {
@@ -92,6 +88,15 @@ acp_resolve_bridge_agent <- function(agent) {
                  class = "acpr_error_usage")
     }
     return(list(name = "custom", argv = list(unname(agent[[1L]]))))
+  }
+  if (!inherits(agent, "AsIs") && is.character(agent) && length(agent) == 1L && !is.na(agent)) {
+    canonical <- chartr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
+                        trimws(as.character(agent), whitespace = "[\\h\\v\uFEFF]"))
+    if (!nzchar(canonical)) {
+      acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
+    }
+    canonical <- acp_normalize_agent(canonical)
+    if (canonical %in% acp_agent_registry()$name) agent <- canonical
   }
   resolved <- acp_resolve_agent_command(agent)
   command <- unname(resolved$argv)

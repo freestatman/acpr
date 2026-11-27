@@ -44,7 +44,7 @@ test_that("chat and discovery preserve profile identity and explicit one-element
     acp_bridge_start = function() list(url = "http://127.0.0.1:1"),
     acp_bridge_request = function(method, path, body = NULL, query = NULL) {
       requests[[path]] <<- if (is.null(query)) body else query
-      list(id = "test-chat", token = "test-token", data = list())
+      list(id = "test-chat", token = "test-token", detachedToken = "test-detached", data = list())
     }
   )
   profile <- withr::local_tempdir()
@@ -83,6 +83,47 @@ test_that("chat and discovery preserve profile identity and explicit one-element
   expect_error(models_acp(I(as.list(argv))), class = "acpr_error_usage")
   expect_error(chat_acp(I(c("", "--label"))), class = "acpr_error_usage")
   expect_error(models_acp(I(c(executable, NA_character_))), class = "acpr_error_usage")
+})
+
+test_that("availability and CLI execution preserve executable spelling", {
+  invoked <- NULL
+  local_mocked_bindings(
+    acp_path = function(...) "acpx",
+    acp_node_version = function(...) numeric_version("22.13.0"),
+    acp_which = function(command) if (identical(command, "LocalAdapter")) "/local/LocalAdapter" else "",
+    acpx_run = function(args, ...) {
+      invoked <<- args
+      list(status = 0L, stdout = "", stderr = "")
+    }
+  )
+  expect_true(acp_available("LocalAdapter"))
+  expect_false(acp_available("localadapter"))
+  acp_exec_events("check", agent = " CoDeX ")
+  expect_identical(invoked[[match("exec", invoked) - 1L]], " CoDeX ")
+})
+
+test_that("chat and discovery isolate the Claude profile environment", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  acp_bridge_stop()
+  on.exit(acp_bridge_stop(), add = TRUE)
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  profile <- normalizePath(withr::local_tempdir())
+  withr::local_envvar(c(
+    CLAUDE_CODE_OAUTH_TOKEN = "synthetic-host-token",
+    ACPX_AUTH_CLAUDE_CODE_OAUTH_TOKEN = NA
+  ))
+  local_mocked_bindings(acp_resolve_bridge_agent = function(agent) {
+    list(name = agent, argv = list("node", fixture, "--models", "--check-claude-profile", profile))
+  })
+  chat <- chat_acp("claude", profile = profile, echo = "none")
+  expect_identical(as.character(chat$chat("isolated")), "Echo (fake-fast): isolated")
+  expect_identical(models_acp("claude", profile = profile)$id, c("fake-fast", "fake-large"))
+
+  acp_bridge_stop()
+  withr::local_envvar(ACPX_AUTH_CLAUDE_CODE_OAUTH_TOKEN = "synthetic-protected-token")
+  expect_error(chat_acp("claude", cwd = profile, profile = profile), class = "acpr_error_unsupported")
+  expect_error(models_acp("claude", profile = profile), class = "acpr_error_unsupported")
+  expect_equal(acp_bridge_status()$conversations, 0)
 })
 
 test_that("acp_warn_if_deployed warns once when Connect env var is set", {
@@ -162,19 +203,52 @@ test_that("chat_acp returns a real ellmer::Chat driven end-to-end by the Node br
   expect_match(clone_reply, "clone only", fixed = TRUE)
   expect_false(grepl("original only", clone_reply, fixed = TRUE))
   original_reply <- as.character(chat$chat("continue original"))
-  expect_match(original_reply, "User: original only", fixed = TRUE)
-  expect_false(grepl("clone only", original_reply, fixed = TRUE))
+  expect_identical(original_reply, "Echo: continue original")
 
   prompts <- Filter(function(record) record$event == "prompt", read_adapter_events(events))
   sessions <- vapply(prompts, function(record) record$sessionId, character(1))
   expect_length(sessions, 9L)
   expect_identical(sessions[1:5], rep(sessions[[1]], 5L))
-  expect_identical(sessions[6:7], rep(sessions[[6]], 2L))
-  expect_length(unique(sessions[c(1, 6, 8, 9)]), 4L)
+  expect_identical(sessions[c(6, 7, 9)], rep(sessions[[6]], 3L))
+  expect_length(unique(sessions[c(1, 6, 8)]), 3L)
 
   # Stopping bridge cleans up
   expect_true(acp_bridge_stop())
   expect_false(acp_bridge_status()$running)
+})
+
+test_that("ordinary forks use transcript replay and preserve the original session", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  on.exit(acp_bridge_stop(), add = TRUE)
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  events <- file.path(withr::local_tempdir(), "session-events")
+  chat <- chat_acp(I(c("node", fixture, "--models", "--log-prompts", events)), echo = "none")
+  chat$chat("original seed")
+  clone <- chat$clone()
+  expect_match(as.character(clone$chat("clone only")), "User: original seed", fixed = TRUE)
+  expect_match(ellmer::parallel_chat_text(chat, list("parallel only"), on_error = "stop"),
+               "User: original seed", fixed = TRUE)
+  clone$set_model("unknown-model")
+  expect_error(clone$chat("rejected fork"), "unknown-model", class = "acpr_error_unsupported")
+  expect_identical(as.character(chat$chat("recall")), "original seed")
+
+  prompts <- Filter(function(event) event$event == "prompt", read_adapter_events(events))
+  session_for <- function(pattern) {
+    matching <- Filter(function(event) grepl(pattern, event$prompt), prompts)
+    unique(vapply(matching, function(event) event$sessionId, character(1)))
+  }
+  original <- session_for("^original seed$")
+  clone_sessions <- session_for("clone only$")
+  parallel_sessions <- session_for("parallel only$")
+  expect_length(original, 1L)
+  expect_identical(session_for("^recall$"), original)
+  expect_gt(length(clone_sessions), 0L)
+  expect_gt(length(parallel_sessions), 0L)
+  expect_false(any(original %in% c(clone_sessions, parallel_sessions)))
+  expect_length(intersect(clone_sessions, parallel_sessions), 0L)
+  expect_length(session_for("rejected fork$"), 0L)
+  expect_true(acp_chat_close(chat))
+  expect_error(clone$chat("closed"), class = "httr2_http_401")
 })
 
 test_that("constructing a chat fixes the option-selected echo mode", {

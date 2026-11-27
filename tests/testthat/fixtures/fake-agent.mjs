@@ -7,6 +7,13 @@ if (process.argv.includes("--check-bridge-env") && "ACPR_BRIDGE_TOKEN" in proces
   throw new Error("Bridge control credentials reached the fake adapter");
 }
 
+const claudeProfileIndex = process.argv.indexOf("--check-claude-profile");
+if (claudeProfileIndex >= 0 &&
+    ("CLAUDE_CODE_OAUTH_TOKEN" in process.env ||
+      process.env.CLAUDE_CONFIG_DIR !== process.argv[claudeProfileIndex + 1])) {
+  throw new Error("The fake adapter did not receive an isolated Claude profile");
+}
+
 const mode = process.env.FAKE_AGENT_MODE || "echo";
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 

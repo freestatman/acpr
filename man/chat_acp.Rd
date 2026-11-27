@@ -46,14 +46,13 @@ temporary directory scoped to this chat.}
 
 \item{profile}{Optional path to an isolated per-user credential profile
 directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}) for a Codex or Claude
-Code subscription sign-in.
+Code subscription sign-in. For Claude Code, the bridge blocks inherited
+credential overrides and rejects conflicting protected acpx grants.
 When \code{NULL}, uses the host user's default CLI login.}
 
 \item{resume}{Optional existing ACP session ID to resume on the agent side
 (\code{resumeSessionId}). The session is opened on the first turn and released
-locally when ACPR retires the handle. Clones and parallel requests replay
-the R-visible transcript in separate sessions. Their native handles can
-be retired between turns while the original retains the resumed session.}
+locally when ACPR retires the handle.}
 
 \item{show_activity}{If \code{TRUE}, include short status lines for the agent's
 own tool calls in the assistant stream. Defaults to \code{FALSE}.}
@@ -96,4 +95,8 @@ Direct chat and stream methods preserve classed bridge errors. In v0.1,
 ellmer's parallel and batch helpers report their own errors. Each
 concurrent request can start an adapter process. For schema-guided
 extraction from text, use \code{\link[=acp_structured]{acp_structured()}}.
+
+Clones and parallel requests replay the R-visible transcript in separate
+sessions, which are retired after each request. The original chat keeps
+its own native session.
 }

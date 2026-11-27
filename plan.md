@@ -101,11 +101,11 @@ flowchart TD
 ### 5.2 Conversation mapping (stateless ellmer to stateful ACP)
 
 - ellmer resends the whole history on every request; ACP sessions keep history on the agent side.
-- Each `chat_acp()` call gets a unique conversation bearer. For resumed chats, clones and parallel calls use a separate bearer scoped to transcript replay. Closing the conversation revokes both bearers.
+- Each `chat_acp()` call gets an original bearer and a separate bearer scoped to transcript replay for clones and parallel calls. Closing the conversation revokes both bearers.
 - The bridge stores a fingerprint (hash) of each turn it has seen per conversation.
   - If the incoming messages extend the known prefix, send only the new user message to the existing ACP session.
   - If they diverge (`set_turns()`, `$clone()`, edited history), open a fresh ACP session and seed it with a transcript of the prior turns, then send the new message.
-  - The original chat owns a resumed native session. Clones and parallel calls replay the R-visible transcript on separate handles. In v0.1 those handles may be retired between turns while the original retains the resumed session.
+  - The original chat owns its native session, including a resumed session. Clones and parallel calls replay the R-visible transcript on separate handles, which are retired after each request in v0.1.
 - Idle conversations are closed after a TTL; `DELETE` on Shiny session end.
 
 ### 5.3 Feature mapping
