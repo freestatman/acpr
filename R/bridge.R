@@ -7,20 +7,16 @@ acp_random_token <- function(n_bytes = 24L) {
 }
 
 acp_acpx_runtime_path <- function(call = rlang::caller_env()) {
-  managed <- file.path(acp_managed_dir(), "node_modules", "acpx", "dist", "runtime.js")
-  if (file.exists(managed)) {
-    return(normalizePath(managed, mustWork = TRUE))
-  }
-
   bin <- acp_path(error = TRUE, call = call)
-  real_bin <- normalizePath(bin, mustWork = TRUE)
+  bin_dir <- dirname(normalizePath(bin, mustWork = TRUE))
   candidates <- c(
-    file.path(dirname(real_bin), "runtime.js"),
-    file.path(dirname(dirname(real_bin)), "acpx", "dist", "runtime.js"),
-    file.path(dirname(dirname(real_bin)), "dist", "runtime.js")
+    file.path(bin_dir, "runtime.js"),                                # dist/cli.js
+    file.path(bin_dir, "node_modules", "acpx", "dist", "runtime.js"), # global npm shim
+    file.path(dirname(bin_dir), "acpx", "dist", "runtime.js"),        # node_modules/.bin
+    file.path(dirname(bin_dir), "dist", "runtime.js")
   )
   for (cand in candidates) {
-    if (file.exists(cand)) {
+    if (acp_is_valid_file(cand)) {
       return(normalizePath(cand, mustWork = TRUE))
     }
   }

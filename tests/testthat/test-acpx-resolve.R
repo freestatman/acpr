@@ -27,6 +27,34 @@ test_that("acp_path raises acpr_error_not_installed when nothing is found", {
   expect_null(acp_path(error = FALSE))
 })
 
+test_that("the bridge finds the runtime beside a global Windows npm shim", {
+  prefix <- withr::local_tempdir()
+  shim <- file.path(prefix, "acpx.cmd")
+  runtime <- file.path(prefix, "node_modules", "acpx", "dist", "runtime.js")
+  dir.create(dirname(runtime), recursive = TRUE)
+  file.create(shim, runtime)
+  withr::local_options(acpr.acpx_path = shim)
+  testthat::local_mocked_bindings(acp_managed_dir = function() file.path(prefix, "managed"))
+
+  expect_identical(acp_acpx_runtime_path(), normalizePath(runtime))
+})
+
+test_that("the bridge uses the selected CLI even when a managed runtime exists", {
+  managed <- withr::local_tempdir()
+  managed_runtime <- file.path(managed, "node_modules", "acpx", "dist", "runtime.js")
+  dir.create(dirname(managed_runtime), recursive = TRUE)
+  file.create(managed_runtime)
+  testthat::local_mocked_bindings(acp_managed_dir = function() managed)
+
+  dist <- withr::local_tempdir()
+  cli <- file.path(dist, "cli.js")
+  runtime <- file.path(dist, "runtime.js")
+  file.create(cli, runtime)
+  withr::local_options(acpr.acpx_path = cli)
+
+  expect_identical(acp_acpx_runtime_path(), normalizePath(runtime))
+})
+
 test_that("check_node_version errors on missing or old node and passes on >= 22.13.0", {
   expect_error(check_node_version(node = ""), class = "acpr_error_node_version")
 
