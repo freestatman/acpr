@@ -3,16 +3,18 @@ import { existsSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 const control = process.env.ACPR_TEST_TOKEN;
 const agent = fileURLToPath(new URL("fake-agent.mjs", import.meta.url));
 
-function request(method, endpoint, token, body) {
+function request(method, endpoint, token, body, signal) {
   return fetch(new URL(endpoint, process.env.ACPR_TEST_URL), {
     method,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal
   });
 }
 
@@ -33,8 +35,8 @@ async function conversation(t, mode, config = {}) {
   }));
   const close = async () => json(await request("DELETE", `/v1/conversations/${id}`, control));
   t.after(close);
-  const complete = (messages, stream = false, model) =>
-    request("POST", "/v1/chat/completions", token, { messages, stream, model });
+  const complete = (messages, stream = false, model, signal) =>
+    request("POST", "/v1/chat/completions", token, { messages, stream, model }, signal);
   return { cwd, close, complete };
 }
 
@@ -141,6 +143,51 @@ test("retrying the first resumed turn preserves the session and its unsubmitted 
   assert.equal(reply.prompt, "System instructions:\nBe concise.\n\nContinue");
 });
 
+test("a rejected fork preserves the committed resumed session", async (t) => {
+  const resumeSessionId = "existing-session";
+  const chat = await conversation(t, "session", { resumeSessionId, model: "model-a" });
+  const system = message("system", "Original instructions");
+  const first = message("user", "First");
+  const start = await sessionReply(chat, [system, first]);
+  const history = [first, start.assistant, message("user", "Continue")];
+  for (const stream of [false, true]) {
+    const rejected = await chat.complete([
+      message("system", "Edited instructions"), ...history
+    ], stream, "unavailable");
+    assert.equal(rejected.status, 500);
+    assert.equal((await rejected.json()).error.type, "acpr_error_agent");
+  }
+  const retry = await sessionReply(chat, [system, ...history]);
+  assert.equal(retry.sessionId, resumeSessionId);
+  assert.equal(retry.model, "model-a");
+  assert.equal(retry.prompt, "Continue");
+});
+
+for (const stream of [false, true]) {
+  test(`a failed submitted ${stream ? "SSE" : "JSON"} turn requires an explicit restart of a resumed chat`, async (t) => {
+    const chat = await conversation(t, "session", { resumeSessionId: "existing-session" });
+    const first = message("user", "First");
+    const start = await sessionReply(chat, [first]);
+    const history = [first, start.assistant];
+    const failed = await chat.complete([...history, message("user", "Fail this turn")], stream);
+    assert.equal(failed.status, stream ? 200 : 500);
+    const error = stream
+      ? (await failed.text()).split("\n\n")
+        .filter(frame => frame.startsWith("data: {"))
+        .map(frame => JSON.parse(frame.slice(6)))
+        .find(frame => frame.error).error
+      : (await failed.json()).error;
+    assert.equal(error.type, "acpr_error_agent");
+    assert.equal(error.code, "acpr_restart_required");
+
+    const blocked = await chat.complete([...history, message("user", "Retry")], stream);
+    assert.equal(blocked.status, 500);
+    const retryError = (await blocked.json()).error;
+    assert.equal(retryError.code, "acpr_restart_required");
+    assert.match(retryError.message, /Start a new chat/);
+  });
+}
+
 test("overlapping completions commit in order and close drains the active stream", async (t) => {
   const chat = await conversation(t, "slow-echo", { cwdIsTemp: true });
   const first = message("user", "First");
@@ -154,6 +201,25 @@ test("overlapping completions commit in order and close drains the active stream
   assert.match(await secondStream.text(), /"content":"Echo: Second"/);
   assert.equal((await closed).deleted, true);
   assert.equal(existsSync(chat.cwd), false);
+});
+
+test("a disconnected queued completion leaves the active history intact", async (t) => {
+  const chat = await conversation(t, "slow-echo");
+  const first = message("user", "First");
+  const stream = await chat.complete([first], true);
+  const controller = new AbortController();
+  const abandoned = assert.rejects(
+    chat.complete([message("user", "Abandoned fork")], false, undefined, controller.signal),
+    { name: "AbortError" }
+  );
+  await delay(50);
+  controller.abort();
+  await abandoned;
+  assert.match(await stream.text(), /"content":"Echo: First"/);
+  const { choices } = await json(await chat.complete([
+    first, message("assistant", "Echo: First"), message("user", "Continue")
+  ]));
+  assert.equal(choices[0].message.content, "Echo: Continue");
 });
 
 for (const stream of [false, true]) {

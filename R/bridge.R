@@ -89,6 +89,7 @@ AcpBridge <- R6::R6Class(
         command = node,
         args = script,
         env = env,
+        stdin = "|",
         stdout = "|",
         stderr = "|",
         supervise = TRUE
@@ -209,7 +210,9 @@ AcpBridge <- R6::R6Class(
       was_running <- self$is_alive()
       proc <- private$proc
       if (!is.null(proc) && inherits(proc, "process")) {
-        try(proc$signal(15L), silent = TRUE)
+        if (was_running) {
+          try(proc$write_input("stop"), silent = TRUE)
+        }
         try(proc$wait(1000L), silent = TRUE)
         if (proc$is_alive()) {
           try(proc$kill(), silent = TRUE)

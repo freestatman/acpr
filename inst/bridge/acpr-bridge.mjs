@@ -151,17 +151,7 @@ function createConversationRuntime(cfg) {
 async function closeConversation(conv) {
   conversationsByToken.delete(conv.token);
   await conv.pending;
-  if (conv.handle && conv.runtime) {
-    try {
-      await conv.runtime.close({
-        handle: conv.handle,
-        reason: "conversation-closed",
-        discardPersistentState: true
-      });
-    } catch {
-      // best effort cleanup
-    }
-  }
+  if (conv.session) await retireSession(conv, conv.session, "conversation-closed");
   if (conv.runtime && typeof conv.runtime.shutdown === "function") {
     try {
       await conv.runtime.shutdown();
@@ -171,6 +161,18 @@ async function closeConversation(conv) {
   }
   removeConversationDirectory(conv);
   conversationsById.delete(conv.id);
+}
+
+async function retireSession(conv, session, reason) {
+  try {
+    await conv.runtime.close({
+      handle: session.handle,
+      reason,
+      discardPersistentState: true
+    });
+  } catch {
+    // best effort cleanup
+  }
 }
 
 function removeConversationDirectory(conv) {
@@ -211,11 +213,8 @@ async function handleCreateConversation(req, res) {
     cfg,
     agentName,
     runtime,
-    handle: null,
+    session: null,
     sessionCounter: 0,
-    turnHashes: [],
-    needsSeed: true,
-    currentModel: null,
     pending: Promise.resolve()
   };
 
@@ -281,66 +280,71 @@ async function handleChatCompletions(body, res, conv) {
     ...priorMessages.map((m) => hashMessage(m.role, m.text))
   ];
 
-  const isPrefixMatch =
-    conv.handle !== null &&
-    priorHashes.length === conv.turnHashes.length &&
-    priorHashes.every((h, idx) => h === conv.turnHashes[idx]);
-
-  if (!isPrefixMatch) {
-    conv.turnHashes = [];
-    if (conv.handle) {
-      try {
-        await conv.runtime.close({
-          handle: conv.handle,
-          reason: "history-diverged",
-          discardPersistentState: true
-        });
-      } catch {
-        // ignore close failure on fork
-      }
-      conv.handle = null;
-    }
-
-    conv.sessionCounter += 1;
-    const sessionKey = `acpr-${conv.id}-${conv.sessionCounter}`;
-    const isClaude = conv.agentName === "claude";
-    const ensureInput = {
-      sessionKey,
-      agent: conv.agentName,
-      mode: "persistent",
-      cwd: conv.cfg.cwd
-    };
-
-    if (conv.cfg.resumeSessionId) {
-      ensureInput.resumeSessionId = conv.cfg.resumeSessionId;
-    }
-
-    if (isClaude && systemPrompt) {
-      ensureInput.sessionOptions = {
-        systemPrompt: { mode: "replace", text: systemPrompt }
-      };
-    }
-
-    conv.handle = await conv.runtime.ensureSession(ensureInput);
-    conv.currentModel = null;
-    conv.turnHashes = priorHashes;
-    conv.needsSeed = true;
+  const committed = conv.session;
+  const restartError = {
+    message: "The resumed conversation cannot be reconstructed after a failed turn. Start a new chat explicitly.",
+    type: "acpr_error_agent",
+    code: "acpr_restart_required"
+  };
+  if (committed?.resumed && committed.hashes.length === 0) {
+    sendJson(res, 500, { error: restartError });
+    return;
   }
 
+  const isPrefixMatch =
+    committed !== null &&
+    priorHashes.length === committed.hashes.length &&
+    priorHashes.every((h, idx) => h === committed.hashes[idx]);
+
+  let session = committed;
   try {
+    if (!isPrefixMatch) {
+      conv.sessionCounter += 1;
+      const ensureInput = {
+        sessionKey: `acpr-${conv.id}-${conv.sessionCounter}`,
+        agent: conv.agentName,
+        mode: "persistent",
+        cwd: conv.cfg.cwd
+      };
+
+      if (conv.cfg.resumeSessionId) {
+        ensureInput.resumeSessionId = conv.cfg.resumeSessionId;
+      }
+
+      if (conv.agentName === "claude" && systemPrompt) {
+        ensureInput.sessionOptions = {
+          systemPrompt: { mode: "replace", text: systemPrompt }
+        };
+      }
+
+      session = {
+        handle: await conv.runtime.ensureSession(ensureInput),
+        hashes: priorHashes,
+        needsSeed: true,
+        model: null,
+        resumed: Boolean(ensureInput.resumeSessionId)
+      };
+      if (!committed) conv.session = session;
+    }
+
     const requestedModel = body.model && body.model !== conv.cfg.agent ? body.model : conv.cfg.model;
-    if (requestedModel && requestedModel !== conv.currentModel) {
+    if (requestedModel && requestedModel !== session.model) {
       await conv.runtime.setModel({
-        handle: conv.handle,
+        handle: session.handle,
         model: requestedModel
       });
-      conv.currentModel = requestedModel;
+      session.model = requestedModel;
+    }
+
+    if (session !== conv.session) {
+      await retireSession(conv, committed, "history-diverged");
+      conv.session = session;
     }
 
     const stream = Boolean(body.stream);
     const completionId = `chatcmpl-${crypto.randomUUID()}`;
     const created = Math.floor(Date.now() / 1000);
-    const modelName = conv.currentModel || conv.cfg.agent;
+    const modelName = session.model || conv.cfg.agent;
 
     let assistantText = "";
     let thinkingText = "";
@@ -371,14 +375,14 @@ async function handleChatCompletions(body, res, conv) {
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
     };
 
-    const promptText = conv.needsSeed
+    const promptText = session.needsSeed
       ? buildTranscriptPrompt(conv.agentName === "claude" ? "" : systemPrompt, priorMessages, latestUser.text)
       : latestUser.text;
-    conv.needsSeed = false;
+    session.needsSeed = false;
     conv.cfg.resumeSessionId = null;
-    conv.turnHashes = [];
+    session.hashes = [];
     const events = conv.runtime.runTurn({
-      handle: conv.handle,
+      handle: session.handle,
       text: promptText,
       mode: "prompt",
       requestId: crypto.randomUUID(),
@@ -421,7 +425,7 @@ async function handleChatCompletions(body, res, conv) {
       }
     }
 
-    conv.turnHashes = [
+    session.hashes = [
       ...priorHashes,
       hashMessage("user", latestUser.text),
       hashMessage("assistant", assistantText)
@@ -457,18 +461,16 @@ async function handleChatCompletions(body, res, conv) {
       });
     }
   } catch (err) {
+    if (session !== conv.session) await retireSession(conv, session, "model-selection-failed");
+    const error = session?.resumed && session.hashes.length === 0
+      ? { ...restartError, message: `${err.message || String(err)}. ${restartError.message}` }
+      : { message: err.message || String(err), type: "acpr_error_agent" };
     if (res.headersSent) {
-      res.write(
-        `data: ${JSON.stringify({
-          error: { message: err.message || String(err), type: "acpr_error_agent" }
-        })}\n\n`
-      );
+      res.write(`data: ${JSON.stringify({ error })}\n\n`);
       res.write("data: [DONE]\n\n");
       res.end();
     } else {
-      sendJson(res, 500, {
-        error: { message: err.message || String(err), type: "acpr_error_agent" }
-      });
+      sendJson(res, 500, { error });
     }
   }
 }
@@ -590,7 +592,9 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 401, { error: { message: "Unknown conversation token" } });
         return;
       }
-      const turn = conv.pending.then(() => handleChatCompletions(body, res, conv));
+      const turn = conv.pending.then(() => {
+        if (!res.destroyed) return handleChatCompletions(body, res, conv);
+      });
       conv.pending = turn.catch(() => {});
       await turn;
       return;
@@ -615,6 +619,7 @@ async function shutdown() {
   process.exit(0);
 }
 
+process.stdin.once("data", shutdown);
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
