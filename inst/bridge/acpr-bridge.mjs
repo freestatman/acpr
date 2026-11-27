@@ -6,7 +6,7 @@ import fs from "node:fs";
 import { pathToFileURL } from "node:url";
 
 const ACPX_RUNTIME_PATH = process.env.ACPR_ACPX_RUNTIME;
-const CONTROL_TOKEN = process.env.ACPR_BRIDGE_TOKEN || crypto.randomBytes(24).toString("hex");
+const CONTROL_TOKEN = crypto.randomBytes(24).toString("hex");
 delete process.env.ACPR_BRIDGE_TOKEN;
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.ACPR_BRIDGE_PORT || 0);
@@ -300,6 +300,7 @@ async function handleChatCompletions(body, res, conv) {
     priorHashes.length === committed.hashes.length &&
     priorHashes.every((h, idx) => h === committed.hashes[idx]);
 
+  const usesNativeSystemPrompt = conv.agentName === "claude";
   let session = committed;
   let promptStarted;
   try {
@@ -316,7 +317,7 @@ async function handleChatCompletions(body, res, conv) {
         ensureInput.resumeSessionId = conv.cfg.resumeSessionId;
       }
 
-      if (conv.cfg.agent === "claude" && systemPrompt) {
+      if (usesNativeSystemPrompt && systemPrompt) {
         ensureInput.sessionOptions = { systemPrompt };
       }
 
@@ -348,15 +349,14 @@ async function handleChatCompletions(body, res, conv) {
     let thinkingText = "";
     let firstChunk = true;
 
-    if (stream) {
-      res.writeHead(200, {
-        "Content-Type": "text/event-stream",
-        "Cache-Control": "no-cache",
-        Connection: "keep-alive"
-      });
-    }
-
     const writeSseDelta = (delta, finishReason = null) => {
+      if (!res.headersSent) {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive"
+        });
+      }
       const chunk = {
         id: completionId,
         object: "chat.completion.chunk",
@@ -374,7 +374,7 @@ async function handleChatCompletions(body, res, conv) {
     };
 
     const promptText = session.needsSeed
-      ? buildTranscriptPrompt(conv.cfg.agent === "claude" ? "" : systemPrompt, priorMessages, latestUser.text)
+      ? buildTranscriptPrompt(usesNativeSystemPrompt ? "" : systemPrompt, priorMessages, latestUser.text)
       : latestUser.text;
     const turn = conv.runtime.startTurn({
       handle: session.handle,
@@ -477,7 +477,9 @@ async function handleChatCompletions(body, res, conv) {
     const error = session?.resumed && session.hashes.length === 0
       ? { ...restartError, message: `${err.message || String(err)}. ${restartError.message}` }
       : { message: err.message || String(err), type: "acpr_error_agent" };
-    if (res.headersSent) {
+    if (res.headersSent && error.code === restartError.code) {
+      res.destroy();
+    } else if (res.headersSent) {
       res.write(`data: ${JSON.stringify({ error })}\n\n`);
       res.write("data: [DONE]\n\n");
       res.end();
@@ -654,5 +656,5 @@ process.on("SIGINT", shutdown);
 
 server.listen(PORT, HOST, () => {
   const addr = server.address();
-  process.stdout.write(JSON.stringify({ port: addr.port, pid: process.pid }) + "\n");
+  process.stdout.write(JSON.stringify({ port: addr.port, pid: process.pid, token: CONTROL_TOKEN }) + "\n");
 });

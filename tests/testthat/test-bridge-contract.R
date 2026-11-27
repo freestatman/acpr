@@ -1,5 +1,11 @@
 test_that("Node bridge honors the chat completions contract with the fake agent", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  withr::local_envvar(c(
+    ACPR_TEST_ACPX_RUNTIME = acp_acpx_runtime_path(),
+    ACPR_BRIDGE_TOKEN = "legacy-injected"
+  ))
+  runtime_fixture <- normalizePath(testthat::test_path("fixtures", "acpx-registry.mjs"))
+  local_mocked_bindings(acp_acpx_runtime_path = function(...) runtime_fixture)
   bridge <- AcpBridge$new()
   on.exit(bridge$stop(), add = TRUE)
   info <- bridge$start()
@@ -68,4 +74,39 @@ test_that("bridge stop interrupts an active turn and cleans all owned directorie
   expect_false(dir.exists(file.path(root, "active")))
   expect_false(dir.exists(file.path(root, "idle")))
   expect_true(dir.exists(file.path(root, "project")))
+})
+
+test_that("public chat rejects failed resumed answers after partial output", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  acp_bridge_stop()
+  on.exit(acp_bridge_stop(), add = TRUE)
+  withr::local_envvar(c(FAKE_AGENT_MODE = "session"))
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  resumed_chat <- function(cwd) {
+    chat_acp(
+      I(c(acp_node_path(), fixture)),
+      resume = "existing-session", cwd = cwd, echo = "none", timeout = 15
+    )
+  }
+
+  ordinary <- resumed_chat(withr::local_tempdir())
+  ordinary$chat("First")
+  expect_error(ordinary$chat("Fail this turn"), "Start a new chat")
+  expect_length(ordinary$get_turns(), 2L)
+
+  echoed <- resumed_chat(withr::local_tempdir())
+  echoed$chat("First")
+  expect_error(echoed$chat("Fail this turn", echo = "output"))
+  expect_false(identical(echoed$last_turn()@reason, "success"))
+  expect_error(echoed$chat("Retry"), "Start a new chat")
+
+  cwd <- withr::local_tempdir()
+  streamed <- resumed_chat(cwd)
+  streamed$chat("First")
+  iterator <- streamed$stream("Fail after partial output")
+  observed <- tryCatch(iterator(), finally = file.create(file.path(cwd, "release-failure")))
+  expect_identical(observed, "Partial answer.")
+  expect_error(coro::collect(iterator))
+  expect_false(identical(streamed$last_turn()@reason, "success"))
+  expect_error(streamed$chat("Retry"), "Start a new chat")
 })

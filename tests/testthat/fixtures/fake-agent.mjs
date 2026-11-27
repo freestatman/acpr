@@ -41,6 +41,18 @@ function finishPrompt(id, sessionId, text) {
   send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
 }
 
+function afterRelease(name, action) {
+  const marker = path.join(process.cwd(), name);
+  const stopWaiting = () => clearInterval(timer);
+  const timer = setInterval(() => {
+    if (!existsSync(marker)) return;
+    stopWaiting();
+    rl.removeListener("close", stopWaiting);
+    action();
+  }, 20);
+  rl.once("close", stopWaiting);
+}
+
 rl.on("line", (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
@@ -118,13 +130,20 @@ rl.on("line", (line) => {
       .map((b) => b.text)
       .join("\n");
 
-    if (mode === "error" || (mode === "session" && promptText.endsWith("Fail this turn"))) {
-      if (mode === "session") sendPromptChunk(sessionId, "Partial answer.");
-      send({
+    const waitsAfterPartial = promptText.endsWith("Fail after partial output");
+    if (mode === "error" || (mode === "session" &&
+        (waitsAfterPartial || promptText.endsWith("Fail this turn") ||
+          promptText.endsWith("Fail without output")))) {
+      if (mode === "session" && !promptText.endsWith("Fail without output")) {
+        sendPromptChunk(sessionId, "Partial answer.");
+      }
+      const fail = () => send({
         jsonrpc: "2.0",
         id,
         error: { code: -32000, message: "Simulated fake agent error" }
       });
+      if (waitsAfterPartial) afterRelease("release-failure", fail);
+      else fail();
       return;
     }
 
@@ -159,6 +178,9 @@ rl.on("line", (line) => {
     }
 
     if (mode === "hold-turn") return;
+    if (mode === "gated-echo" && promptText === "Signal queue barrier") {
+      writeFileSync(path.join(process.cwd(), "queue-barrier"), "");
+    }
 
     const answer = mode === "session"
       ? JSON.stringify({
@@ -167,8 +189,8 @@ rl.on("line", (line) => {
         hasControlToken: Boolean(process.env.ACPR_BRIDGE_TOKEN)
       })
       : `Echo: ${promptText}`;
-    if (mode === "slow-echo") {
-      setTimeout(() => finishPrompt(id, sessionId, answer), 300);
+    if (mode === "gated-echo" && promptText === "First") {
+      afterRelease("release-turn", () => finishPrompt(id, sessionId, answer));
     } else {
       finishPrompt(id, sessionId, answer);
     }

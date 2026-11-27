@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,12 +10,11 @@ import { fileURLToPath } from "node:url";
 const control = process.env.ACPR_TEST_TOKEN;
 const agent = fileURLToPath(new URL("fake-agent.mjs", import.meta.url));
 
-function request(method, endpoint, token, body, signal) {
+function request(method, endpoint, token, body) {
   return fetch(new URL(endpoint, process.env.ACPR_TEST_URL), {
     method,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    signal
+    body: JSON.stringify(body)
   });
 }
 
@@ -34,10 +34,14 @@ async function conversation(t, mode, config = {}) {
     ...config
   }));
   const close = async () => json(await request("DELETE", `/v1/conversations/${id}`, control));
-  t.after(close);
-  const complete = (messages, stream = false, model, signal) =>
-    request("POST", "/v1/chat/completions", token, { messages, stream, model }, signal);
-  return { cwd, close, complete };
+  const release = (name = "release-turn") => writeFile(path.join(cwd, name), "");
+  t.after(async () => {
+    if (mode === "gated-echo" && existsSync(cwd)) await release();
+    await close();
+  });
+  const complete = (messages, stream = false, model) =>
+    request("POST", "/v1/chat/completions", token, { messages, stream, model });
+  return { token, cwd, close, complete, release };
 }
 
 const message = (role, content) => ({ role, content });
@@ -48,7 +52,73 @@ async function sessionReply(chat, messages, model) {
   return { assistant, ...JSON.parse(assistant.content) };
 }
 
+async function conversationCount() {
+  return (await json(await request("GET", "/health", control))).conversations;
+}
+
+async function waitForConversationCount(expected) {
+  const deadline = Date.now() + 10000;
+  while (await conversationCount() !== expected) {
+    assert.ok(Date.now() < deadline, "Conversation count did not reach " + expected);
+    await delay(20);
+  }
+}
+
+async function enqueue(t, chat, messages, stream = false) {
+  const marker = await conversation(t, "gated-echo");
+  const url = new URL(process.env.ACPR_TEST_URL);
+  const socket = createConnection({ host: url.hostname, port: Number(url.port) });
+  t.after(() => socket.destroy());
+  const chunks = [];
+  socket.on("data", chunk => chunks.push(chunk));
+  const closed = new Promise((resolve, reject) => {
+    socket.once("close", () => resolve(Buffer.concat(chunks)));
+    socket.once("error", reject);
+  });
+  closed.catch(() => {});
+
+  function completionRequest(token, messages, stream, connection) {
+    const body = JSON.stringify({ messages, stream });
+    return [
+      "POST /v1/chat/completions HTTP/1.1",
+      `Host: ${url.host}`,
+      `Authorization: Bearer ${token}`,
+      `Connection: ${connection}`,
+      "Content-Type: application/json",
+      `Content-Length: ${Buffer.byteLength(body)}`,
+      "", body
+    ].join("\r\n");
+  }
+  socket.write(completionRequest(chat.token, messages, stream, "keep-alive") +
+    completionRequest(marker.token, [message("user", "Signal queue barrier")], false, "close"));
+
+  const deadline = Date.now() + 10000;
+  while (!existsSync(path.join(marker.cwd, "queue-barrier"))) {
+    assert.ok(Date.now() < deadline, "The pipelined request did not reach the marker agent");
+    await delay(20);
+  }
+  return {
+    disconnect: async () => {
+      socket.end();
+      await closed;
+    },
+    response: async () => {
+      const bytes = await closed;
+      const endOfHeaders = bytes.indexOf("\r\n\r\n");
+      assert.ok(endOfHeaders >= 0, "Queued request did not return HTTP headers");
+      const headers = bytes.subarray(0, endOfHeaders).toString();
+      const length = Number(headers.match(/^content-length: (\d+)$/im)[1]);
+      const start = endOfHeaders + 4;
+      return {
+        status: Number(headers.match(/^HTTP\/1\.1 (\d{3})/)[1]),
+        body: JSON.parse(bytes.subarray(start, start + length).toString())
+      };
+    }
+  };
+}
+
 test("the bridge control bearer stays out of conversation adapters and model probes", async (t) => {
+  assert.equal((await request("GET", "/health", "legacy-injected")).status, 401);
   const chat = await conversation(t, "session");
   const reply = await sessionReply(chat, [message("user", "Check adapter environment")]);
   assert.equal(reply.hasControlToken, false);
@@ -59,7 +129,7 @@ test("the bridge control bearer stays out of conversation adapters and model pro
 
 test("named Claude receives native instructions for new, loaded, and reseeded sessions", async (t) => {
   for (const resumeSessionId of [undefined, "existing-session"]) {
-    const chat = await conversation(t, "session", { agent: "claude", resumeSessionId });
+    const chat = await conversation(t, "session", { agent: "claude", agentCommand: null, resumeSessionId });
     const first = message("user", "First");
     const start = await sessionReply(chat, [message("system", "Original instructions"), first]);
     assert.equal(start.nativeSystemPrompt, "Original instructions");
@@ -73,6 +143,13 @@ test("named Claude receives native instructions for new, loaded, and reseeded se
     assert.equal(fork.nativeSystemPrompt, "Edited instructions");
     assert.equal(fork.prompt, `Previous conversation:\nUser: First\n\nAssistant: ${start.assistant.content}\n\nContinue`);
   }
+});
+
+test("a custom command under the Claude label receives transcript instructions", async (t) => {
+  const chat = await conversation(t, "session", { agent: "claude" });
+  const reply = await sessionReply(chat, [message("system", "Original instructions"), message("user", "First")]);
+  assert.equal(reply.nativeSystemPrompt, null);
+  assert.equal(reply.prompt, "System instructions:\nOriginal instructions\n\nFirst");
 });
 
 test("matching history keeps the session warm and edited history seeds a fresh session", async (t) => {
@@ -246,21 +323,26 @@ for (const stream of [false, true]) {
     const first = message("user", "First");
     const start = await sessionReply(chat, [first]);
     const history = [first, start.assistant];
-    const failed = await chat.complete([...history, message("user", "Fail this turn")], stream);
+    const prompt = stream ? "Fail after partial output" : "Fail this turn";
+    const failed = await chat.complete([...history, message("user", prompt)], stream);
     assert.equal(failed.status, stream ? 200 : 500);
-    const payload = await failed.text();
     if (stream) {
-      assert.match(payload, /"content":"Partial answer\."/);
-      assert.doesNotMatch(payload, /"finish_reason":"stop"/);
+      const reader = failed.body.getReader();
+      try {
+        const firstChunk = await reader.read();
+        assert.match(new TextDecoder().decode(firstChunk.value), /"content":"Partial answer\."/);
+      } finally {
+        await chat.release("release-failure");
+      }
+      await assert.rejects(async () => {
+        while (!(await reader.read()).done) {}
+      }, { name: "TypeError" });
+    } else {
+      const { error } = await failed.json();
+      assert.equal(error.type, "acpr_error_agent");
+      assert.equal(error.code, "acpr_restart_required");
+      assert.match(error.message, /Start a new chat/);
     }
-    const error = stream
-      ? payload.split("\n\n")
-        .filter(frame => frame.startsWith("data: {"))
-        .map(frame => JSON.parse(frame.slice(6)))
-        .find(frame => frame.error).error
-      : JSON.parse(payload).error;
-    assert.equal(error.type, "acpr_error_agent");
-    assert.equal(error.code, "acpr_restart_required");
 
     const blocked = await chat.complete([...history, message("user", "Retry")], stream);
     assert.equal(blocked.status, 500);
@@ -270,47 +352,51 @@ for (const stream of [false, true]) {
   });
 }
 
-test("overlapping completions commit in order and close drains the active stream", async (t) => {
-  const chat = await conversation(t, "slow-echo", { cwdIsTemp: true });
+test("a resumed streaming failure before any output returns the restart message over HTTP", async (t) => {
+  const chat = await conversation(t, "session", { resumeSessionId: "existing-session" });
+  const failed = await chat.complete([message("user", "Fail without output")], true);
+  assert.equal(failed.status, 500);
+  const { error } = await failed.json();
+  assert.equal(error.code, "acpr_restart_required");
+  assert.match(error.message, /Start a new chat/);
+});
+
+test("overlapping completions commit in order", async (t) => {
+  const chat = await conversation(t, "gated-echo");
   const first = message("user", "First");
   const stream = await chat.complete([first], true);
   const history = [first, message("assistant", "Echo: First"), message("user", "Second")];
-  const next = chat.complete(history, true);
-  const firstBody = await stream.text();
-  assert.match(firstBody, /"content":"Echo: First"/);
-  const secondStream = await next;
-  const closed = chat.close();
-  assert.match(await secondStream.text(), /"content":"Echo: Second"/);
-  assert.equal((await closed).deleted, true);
-  assert.equal(existsSync(chat.cwd), false);
+  const waiting = await enqueue(t, chat, history);
+  await chat.release();
+  assert.match(await stream.text(), /"content":"Echo: First"/);
+  const second = await waiting.response();
+  assert.equal(second.status, 200);
+  assert.equal(second.body.choices[0].message.content, "Echo: Second");
 });
 
 test("closing a conversation skips queued prompts and lets the active stream finish", async (t) => {
-  const chat = await conversation(t, "slow-echo", { cwdIsTemp: true });
+  const chat = await conversation(t, "gated-echo", { cwdIsTemp: true });
   const stream = await chat.complete([message("user", "First")], true);
-  const waiting = chat.complete([message("user", "Do not run")], true);
-  await delay(50);
+  const waiting = await enqueue(t, chat, [message("user", "Do not run")], true);
+  const count = await conversationCount();
   const closed = chat.close();
+  await waitForConversationCount(count - 1);
+  await chat.release();
   assert.match(await stream.text(), /"content":"Echo: First"/);
-  const rejected = await waiting;
+  const rejected = await waiting.response();
   assert.equal(rejected.status, 401);
-  assert.equal((await rejected.json()).error.message, "Conversation is closed");
+  assert.equal(rejected.body.error.message, "Conversation is closed");
   assert.equal((await closed).deleted, true);
   assert.equal(existsSync(chat.cwd), false);
 });
 
 test("a disconnected queued completion leaves the active history intact", async (t) => {
-  const chat = await conversation(t, "slow-echo");
+  const chat = await conversation(t, "gated-echo");
   const first = message("user", "First");
   const stream = await chat.complete([first], true);
-  const controller = new AbortController();
-  const abandoned = assert.rejects(
-    chat.complete([message("user", "Abandoned fork")], false, undefined, controller.signal),
-    { name: "AbortError" }
-  );
-  await delay(50);
-  controller.abort();
-  await abandoned;
+  const waiting = await enqueue(t, chat, [message("user", "Abandoned fork")]);
+  await waiting.disconnect();
+  await chat.release();
   assert.match(await stream.text(), /"content":"Echo: First"/);
   const { choices } = await json(await chat.complete([
     first, message("assistant", "Echo: First"), message("user", "Continue")

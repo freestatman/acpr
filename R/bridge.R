@@ -2,10 +2,6 @@
 .acpr_state$bridge <- NULL
 .acpr_state$deployed_warned <- FALSE
 
-acp_random_token <- function(n_bytes = 24L) {
-  paste(sprintf("%02x", as.integer(stats::runif(n_bytes, 0, 256))), collapse = "")
-}
-
 acp_acpx_runtime_path <- function(call = rlang::caller_env()) {
   managed <- file.path(acp_managed_dir(), "node_modules", "acpx", "dist", "runtime.js")
   if (file.exists(managed)) {
@@ -76,12 +72,10 @@ AcpBridge <- R6::R6Class(
       node <- acp_node_path()
       runtime_js <- acp_acpx_runtime_path(call = call)
       script <- acp_bridge_script()
-      token <- acp_random_token()
-
+      env <- Sys.getenv()
       env <- c(
-        Sys.getenv(),
+        env[toupper(names(env)) != "ACPR_BRIDGE_TOKEN"],
         ACPR_ACPX_RUNTIME = runtime_js,
-        ACPR_BRIDGE_TOKEN = token,
         ACPR_BRIDGE_PORT = "0"
       )
 
@@ -102,7 +96,9 @@ AcpBridge <- R6::R6Class(
         if (length(lines) > 0L) {
           for (ln in lines) {
             parsed <- tryCatch(jsonlite::fromJSON(ln), error = function(e) NULL)
-            if (is.list(parsed) && !is.null(parsed$port)) {
+            if (is.list(parsed) && !is.null(parsed$port) &&
+                is.character(parsed$token) && length(parsed$token) == 1L &&
+                grepl("^[a-f0-9]{48}$", parsed$token)) {
               handshake <- parsed
               break
             }
@@ -129,7 +125,7 @@ AcpBridge <- R6::R6Class(
 
       private$proc <- proc
       private$port <- as.integer(handshake$port)
-      private$token <- token
+      private$token <- handshake$token
 
       list(
         port = private$port,
