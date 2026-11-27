@@ -18,3 +18,43 @@ test_that("Node bridge honors the chat completions contract with the fake agent"
   )
   expect_equal(result$status, 0L, info = paste(result$stdout, result$stderr))
 })
+
+test_that("bridge stop interrupts an active turn and cleans all owned directories", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  bridge <- AcpBridge$new()
+  on.exit(bridge$stop(), add = TRUE)
+  info <- bridge$start()
+  root <- withr::local_tempdir()
+  register <- function(name, owned) {
+    cwd <- file.path(root, name)
+    dir.create(cwd)
+    bridge$request("POST", "/v1/conversations", body = list(
+      agent = "fake",
+      agentCommand = list(acp_node_path(), normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))),
+      agentEnv = list(FAKE_AGENT_MODE = "hold-turn"),
+      cwd = cwd,
+      cwdIsTemp = owned
+    ))
+  }
+  active <- register("active", TRUE)
+  register("idle", TRUE)
+  register("project", FALSE)
+
+  client <- processx::process$new(acp_node_path(), c("--input-type=module", "-e", '
+    const [url, token] = process.argv.slice(1);
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: [{ role: "user", content: "Hold" }], stream: true })
+    });
+    const first = await res.body.getReader().read();
+    process.stdout.write(new TextDecoder().decode(first.value));
+  ', paste0(info$url, "/v1/chat/completions"), active$token), stdout = "|")
+  on.exit(client$kill(), add = TRUE)
+  expect_equal(unname(client$poll_io(10000)["output"]), "ready")
+  expect_match(client$read_output_lines(n = 1L), "Considering prompt", fixed = TRUE)
+  bridge$stop()
+  expect_false(dir.exists(file.path(root, "active")))
+  expect_false(dir.exists(file.path(root, "idle")))
+  expect_true(dir.exists(file.path(root, "project")))
+})

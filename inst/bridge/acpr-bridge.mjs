@@ -149,7 +149,6 @@ function createConversationRuntime(cfg) {
 }
 
 async function closeConversation(conv) {
-  conversationsById.delete(conv.id);
   conversationsByToken.delete(conv.token);
   await conv.pending;
   if (conv.handle && conv.runtime) {
@@ -170,6 +169,11 @@ async function closeConversation(conv) {
       // best effort cleanup
     }
   }
+  removeConversationDirectory(conv);
+  conversationsById.delete(conv.id);
+}
+
+function removeConversationDirectory(conv) {
   if (conv.cfg.cwdIsTemp) {
     try {
       fs.rmSync(conv.cfg.cwd, { recursive: true, force: true });
@@ -210,6 +214,7 @@ async function handleCreateConversation(req, res) {
     handle: null,
     sessionCounter: 0,
     turnHashes: [],
+    needsSeed: true,
     currentModel: null,
     pending: Promise.resolve()
   };
@@ -281,8 +286,6 @@ async function handleChatCompletions(body, res, conv) {
     priorHashes.length === conv.turnHashes.length &&
     priorHashes.every((h, idx) => h === conv.turnHashes[idx]);
 
-  let promptText = latestUser.text;
-
   if (!isPrefixMatch) {
     conv.turnHashes = [];
     if (conv.handle) {
@@ -308,7 +311,7 @@ async function handleChatCompletions(body, res, conv) {
       cwd: conv.cfg.cwd
     };
 
-    if (conv.sessionCounter === 1 && conv.cfg.resumeSessionId) {
+    if (conv.cfg.resumeSessionId) {
       ensureInput.resumeSessionId = conv.cfg.resumeSessionId;
     }
 
@@ -320,11 +323,8 @@ async function handleChatCompletions(body, res, conv) {
 
     conv.handle = await conv.runtime.ensureSession(ensureInput);
     conv.currentModel = null;
-    promptText = buildTranscriptPrompt(
-      isClaude ? "" : systemPrompt,
-      priorMessages,
-      latestUser.text
-    );
+    conv.turnHashes = priorHashes;
+    conv.needsSeed = true;
   }
 
   try {
@@ -371,6 +371,11 @@ async function handleChatCompletions(body, res, conv) {
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
     };
 
+    const promptText = conv.needsSeed
+      ? buildTranscriptPrompt(conv.agentName === "claude" ? "" : systemPrompt, priorMessages, latestUser.text)
+      : latestUser.text;
+    conv.needsSeed = false;
+    conv.cfg.resumeSessionId = null;
     conv.turnHashes = [];
     const events = conv.runtime.runTurn({
       handle: conv.handle,
@@ -538,7 +543,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 200, {
         ok: true,
         pid: process.pid,
-        conversations: conversationsById.size
+        conversations: conversationsByToken.size
       });
       return;
     }
@@ -559,10 +564,9 @@ const server = http.createServer(async (req, res) => {
       }
       const id = decodeURIComponent(url.pathname.slice("/v1/conversations/".length));
       const conv = conversationsById.get(id);
-      if (conv) {
-        await closeConversation(conv);
-      }
-      sendJson(res, 200, { deleted: Boolean(conv), id });
+      const deleted = Boolean(conv && conversationsByToken.has(conv.token));
+      if (deleted) await closeConversation(conv);
+      sendJson(res, 200, { deleted, id });
       return;
     }
 
@@ -599,11 +603,16 @@ const server = http.createServer(async (req, res) => {
 });
 
 async function shutdown() {
-  for (const conv of Array.from(conversationsById.values())) {
-    await closeConversation(conv);
-  }
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(0), 2000).unref();
+  if (!server.listening) return;
+  server.close();
+  server.closeAllConnections();
+  conversationsByToken.clear();
+  process.once("exit", () => {
+    for (const conv of conversationsById.values()) removeConversationDirectory(conv);
+  });
+  setTimeout(() => process.exit(0), 750).unref();
+  await Promise.allSettled(Array.from(conversationsById.values(), conv => conv.runtime.shutdown()));
+  process.exit(0);
 }
 
 process.on("SIGTERM", shutdown);

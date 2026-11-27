@@ -58,7 +58,7 @@ rl.on("line", (line) => {
       id,
       result: {
         protocolVersion: params?.protocolVersion ?? 1,
-        agentCapabilities: { loadSession: false },
+        agentCapabilities: { loadSession: mode === "session" },
         agentInfo: { name: "acpr-fake-agent", version: "0.1.0" },
         authMethods: []
       }
@@ -66,8 +66,8 @@ rl.on("line", (line) => {
     return;
   }
 
-  if (method === "session/new") {
-    const sessionId = randomUUID();
+  if (method === "session/new" || method === "session/load") {
+    const sessionId = method === "session/load" ? params.sessionId : randomUUID();
     sessionModels.set(sessionId, "default");
     send({
       jsonrpc: "2.0",
@@ -135,6 +135,8 @@ rl.on("line", (line) => {
       });
       return;
     }
+
+    if (mode === "hold-turn") return;
 
     const answer = mode === "session"
       ? JSON.stringify({ sessionId, prompt: promptText, model: sessionModels.get(sessionId) })

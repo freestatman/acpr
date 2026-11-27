@@ -126,6 +126,21 @@ test("model rejection returns a typed error and preserves the warm session", asy
   assert.equal(retry.prompt, "Continue");
 });
 
+test("retrying the first resumed turn preserves the session and its unsubmitted seed", async (t) => {
+  const resumeSessionId = "existing-session";
+  const chat = await conversation(t, "session", { resumeSessionId, model: "unavailable" });
+  const history = [message("system", "Be concise."), message("user", "Continue")];
+  for (const stream of [true, false]) {
+    const rejected = await chat.complete(history, stream);
+    assert.equal(rejected.status, 500);
+    assert.equal((await rejected.json()).error.type, "acpr_error_agent");
+  }
+  const reply = await sessionReply(chat, history, "model-a");
+  assert.equal(reply.sessionId, resumeSessionId);
+  assert.equal(reply.model, "model-a");
+  assert.equal(reply.prompt, "System instructions:\nBe concise.\n\nContinue");
+});
+
 test("overlapping completions commit in order and close drains the active stream", async (t) => {
   const chat = await conversation(t, "slow-echo", { cwdIsTemp: true });
   const first = message("user", "First");
