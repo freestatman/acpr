@@ -4,11 +4,14 @@
 #' the models it advertises.
 #'
 #' @inheritParams chat_acp
+#' @param agent Agent name or command as in [chat_acp()]. On Windows, simple
+#'   scalar commands supplied via `I("...")` are split on whitespace. Use
+#'   explicit argv for paths or arguments containing spaces.
 #' @param cwd Optional working directory for inspection. Defaults to `"."`.
 #' @param profile Optional path to an isolated per-user credential profile
 #'   directory (for example from [acp_profile_dir()]) for a Codex or Claude
-#'   Code subscription sign-in. For Claude Code, the bridge blocks inherited
-#'   credential overrides and rejects conflicting protected acpx grants.
+#'   Code subscription sign-in. The bridge blocks inherited authentication
+#'   and routing overrides and rejects conflicting protected acpx grants.
 #'
 #' @return A `data.frame` with columns `id` and `name`.
 #' @export

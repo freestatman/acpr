@@ -20,10 +20,9 @@
 #'
 #' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`,
 #'   `"gemini"`, `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw
-#'   command (via `I("...")`) or character vector command argv (via
-#'   `I(c("node", ...))`). On Windows, use argv for arguments containing
-#'   spaces. Use `I(list(executable))` for an executable path with no arguments.
-#'   A simple scalar command on Windows is split on whitespace.
+#'   command (via `I("...")`, on Unix) or character vector command argv (via
+#'   `I(c("node", ...))`). On Windows, use argv for custom chat commands.
+#'   Use `I(list(executable))` for an executable path with no arguments.
 #'   `"agy"` is accepted as an alias for `"antigravity"`.
 #' @param system_prompt Optional system prompt string.
 #' @param model Optional model identifier advertised by the agent. The stable
@@ -35,8 +34,8 @@
 #'   `"approve-reads"`, or `"approve-all"`.
 #' @param profile Optional path to an isolated per-user credential profile
 #'   directory (for example from [acp_profile_dir()]) for a Codex or Claude
-#'   Code subscription sign-in. For Claude Code, the bridge blocks inherited
-#'   credential overrides and rejects conflicting protected acpx grants.
+#'   Code subscription sign-in. The bridge blocks inherited authentication
+#'   and routing overrides and rejects conflicting protected acpx grants.
 #'   When `NULL`, uses the host user's default CLI login.
 #' @param resume Optional existing ACP session ID to resume on the agent side
 #'   (`resumeSessionId`). The session is opened on the first turn and released

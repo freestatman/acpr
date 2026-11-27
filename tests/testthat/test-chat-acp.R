@@ -102,7 +102,7 @@ test_that("availability and CLI execution preserve executable spelling", {
   expect_identical(invoked[[match("exec", invoked) - 1L]], " CoDeX ")
 })
 
-test_that("chat and discovery isolate the Claude profile environment", {
+test_that("chat and discovery isolate profile authentication and routing", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
   acp_bridge_stop()
   on.exit(acp_bridge_stop(), add = TRUE)
@@ -110,19 +110,42 @@ test_that("chat and discovery isolate the Claude profile environment", {
   profile <- normalizePath(withr::local_tempdir())
   withr::local_envvar(c(
     CLAUDE_CODE_OAUTH_TOKEN = "synthetic-host-token",
-    ACPX_AUTH_CLAUDE_CODE_OAUTH_TOKEN = NA
+    ANTHROPIC_BASE_URL = "https://gateway.invalid",
+    ANTHROPIC_CUSTOM_HEADERS = "Authorization: synthetic",
+    CODEX_HOME = file.path(profile, "synthetic-host-home"),
+    CODEX_CONFIG = "{}",
+    DEFAULT_AUTH_REQUEST = "{}",
+    MODEL_PROVIDER = "synthetic-host-provider",
+    CODEX_API_KEY = "synthetic-codex-key",
+    OPENAI_API_KEY = "synthetic-openai-key",
+    OPENAI_BASE_URL = "https://gateway.invalid",
+    ACPX_AUTH_CLAUDE_CODE_OAUTH_TOKEN = NA,
+    ACPX_AUTH_CODEX_HOME = NA
   ))
   local_mocked_bindings(acp_resolve_bridge_agent = function(agent) {
-    list(name = agent, argv = list("node", fixture, "--models", "--check-claude-profile", profile))
+    profile_args <- switch(agent,
+      claude = c("CLAUDE_CONFIG_DIR", profile, "CLAUDE_CODE_OAUTH_TOKEN",
+                 "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"),
+      codex = c("CODEX_HOME", profile, "CODEX_CONFIG", "DEFAULT_AUTH_REQUEST", "MODEL_PROVIDER",
+                "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL")
+    )
+    list(name = agent, argv = as.list(c("node", fixture, "--models", "--check-profile-env", profile_args)))
   })
-  chat <- chat_acp("claude", profile = profile, echo = "none")
-  expect_identical(as.character(chat$chat("isolated")), "Echo (fake-fast): isolated")
-  expect_identical(models_acp("claude", profile = profile)$id, c("fake-fast", "fake-large"))
+  for (agent in c("claude", "codex")) {
+    chat <- chat_acp(agent, profile = profile, echo = "none")
+    expect_identical(as.character(chat$chat("isolated")), "Echo (fake-fast): isolated")
+    expect_identical(models_acp(agent, profile = profile)$id, c("fake-fast", "fake-large"))
+  }
 
   acp_bridge_stop()
-  withr::local_envvar(ACPX_AUTH_CLAUDE_CODE_OAUTH_TOKEN = "synthetic-protected-token")
-  expect_error(chat_acp("claude", cwd = profile, profile = profile), class = "acpr_error_unsupported")
-  expect_error(models_acp("claude", profile = profile), class = "acpr_error_unsupported")
+  withr::local_envvar(c(
+    ACPX_AUTH_CLAUDE_CODE_OAUTH_TOKEN = "synthetic-protected-token",
+    ACPX_AUTH_CODEX_HOME = file.path(profile, "synthetic-protected-home")
+  ))
+  for (agent in c("claude", "codex")) {
+    expect_error(chat_acp(agent, cwd = profile, profile = profile), class = "acpr_error_unsupported")
+    expect_error(models_acp(agent, profile = profile), class = "acpr_error_unsupported")
+  }
   expect_equal(acp_bridge_status()$conversations, 0)
 })
 
@@ -302,7 +325,7 @@ test_that("clearing system instructions uses the current request on a fresh hand
   }
 })
 
-test_that("models_acp returns the catalog advertised by the fake agent", {
+test_that("chat and model discovery launch their supported command forms", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
   on.exit(acp_bridge_stop(), add = TRUE)
   fixture <- file.path(withr::local_tempdir(), "fake agent.mjs")
@@ -314,9 +337,20 @@ test_that("models_acp returns the catalog advertised by the fake agent", {
   file.copy(fixture, file.path(dirname(fixture), "adapter.mjs"))
   expect_identical(models_acp(I("node adapter.mjs --models"), cwd = dirname(fixture))$id,
                    c("fake-fast", "fake-large"))
-  if (.Platform$OS.type != "windows") {
+
+  chat <- chat_acp(I(c("node", fixture, "--models")), echo = "none")
+  expect_identical(as.character(chat$chat("argv")), "Echo (fake-fast): argv")
+  if (.Platform$OS.type == "windows") {
+    raw_chat <- chat_acp(I("node adapter.mjs --models"), cwd = dirname(fixture), echo = "none")
+    expect_error(raw_chat$chat("raw scalar"), class = "acpr_error")
+  } else {
     expect_identical(models_acp(I(paste("node", shQuote(fixture), "--models")))$id,
                      c("fake-fast", "fake-large"))
+    raw_chat <- chat_acp(I(paste("node", shQuote(fixture), "--models")), echo = "none")
+    expect_identical(as.character(raw_chat$chat("raw scalar")), "Echo (fake-fast): raw scalar")
+    Sys.chmod(fixture, mode = "0755")
+    executable_chat <- chat_acp(I(list(fixture)), echo = "none")
+    expect_identical(as.character(executable_chat$chat("executable path")), "Echo: executable path")
   }
   expect_identical(models_acp(I(c("node", fixture))), data.frame(
     id = character(), name = character()

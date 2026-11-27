@@ -122,7 +122,7 @@ const conversationsById = new Map();
 /** @type {Map<string, any>} */
 const conversationsByToken = new Map();
 
-function agentCommandForPlatform(command) {
+function discoveryCommandForPlatform(command) {
   return process.platform === "win32" && typeof command === "string"
     ? command.trim().split(/\s+/u)
     : command;
@@ -130,27 +130,46 @@ function agentCommandForPlatform(command) {
 
 function agentEnvironmentOptions(agent, agentEnv) {
   if (!agentEnv || Object.keys(agentEnv).length === 0) return {};
-  if (agent !== "claude" || !agentEnv.CLAUDE_CONFIG_DIR) return { agentProcessEnv: agentEnv };
 
-  const blocked = [
-    "CLAUDE_CONFIG_DIR",
-    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
-    "CLAUDE_CODE_USE_FOUNDRY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_PROFILE"
-  ];
+  let blocked;
+  if (agent === "claude" && agentEnv.CLAUDE_CONFIG_DIR) {
+    blocked = [
+      "CLAUDE_CONFIG_DIR",
+      "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+      "CLAUDE_CODE_OAUTH_TOKEN",
+      "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+      "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+      "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_FOUNDRY",
+      "CLAUDE_CODE_USE_MANTLE",
+      "CLAUDE_CODE_USE_VERTEX",
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_PROFILE",
+      "ANTHROPIC_BASE_URL",
+      "ANTHROPIC_CUSTOM_HEADERS"
+    ];
+  } else if (agent === "codex" && agentEnv.CODEX_HOME) {
+    blocked = [
+      "CODEX_HOME",
+      "CODEX_CONFIG",
+      "DEFAULT_AUTH_REQUEST",
+      "MODEL_PROVIDER",
+      "CODEX_API_KEY",
+      "OPENAI_API_KEY",
+      "OPENAI_BASE_URL"
+    ];
+  } else {
+    return { agentProcessEnv: agentEnv };
+  }
   for (const name of Object.keys(process.env)) {
     const key = process.platform === "win32" ? name.toUpperCase() : name;
     if (!key.startsWith("ACPX_AUTH_")) continue;
     const target = key.slice("ACPX_AUTH_".length).trim()
       .replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase();
     if (blocked.includes(target)) {
-      throw Object.assign(new Error("An acpx authentication grant conflicts with the isolated Claude profile."), {
+      throw Object.assign(new Error(`An acpx authentication grant conflicts with the isolated ${agent} profile.`), {
         code: "ACP_BACKEND_UNSUPPORTED_CONTROL"
       });
     }
@@ -163,7 +182,7 @@ function createConversationRuntime(cfg) {
   let agentName = cfg.agent;
   if (cfg.agentCommand) {
     agentName = cfg.agent ? `acpr-${cfg.agent}` : "acpr-custom";
-    overrides[agentName] = agentCommandForPlatform(cfg.agentCommand);
+    overrides[agentName] = cfg.agentCommand;
   }
   const agentRegistry = createAgentRegistry({ overrides });
   const sessionStore = new MemorySessionStore();
@@ -632,7 +651,7 @@ async function handleModels(res, url) {
   try {
     const command = agentCommand ? JSON.parse(agentCommand) : createAgentRegistry().resolve(agent);
     const inspectOpts = {
-      agentCommand: agentCommandForPlatform(command),
+      agentCommand: discoveryCommandForPlatform(command),
       cwd,
       timeoutMs: 30000,
       ...environmentOptions

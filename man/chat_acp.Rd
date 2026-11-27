@@ -25,10 +25,9 @@ acp_chat_close(chat)
 \arguments{
 \item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
 \code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
-command (via \code{I("...")}) or character vector command argv (via
-\code{I(c("node", ...))}). On Windows, use argv for arguments containing
-spaces. Use \code{I(list(executable))} for an executable path with no arguments.
-A simple scalar command on Windows is split on whitespace.
+command (via \code{I("...")}, on Unix) or character vector command argv (via
+\code{I(c("node", ...))}). On Windows, use argv for custom chat commands.
+Use \code{I(list(executable))} for an executable path with no arguments.
 \code{"agy"} is accepted as an alias for \code{"antigravity"}.}
 
 \item{system_prompt}{Optional system prompt string.}
@@ -46,8 +45,8 @@ temporary directory scoped to this chat.}
 
 \item{profile}{Optional path to an isolated per-user credential profile
 directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}) for a Codex or Claude
-Code subscription sign-in. For Claude Code, the bridge blocks inherited
-credential overrides and rejects conflicting protected acpx grants.
+Code subscription sign-in. The bridge blocks inherited authentication
+and routing overrides and rejects conflicting protected acpx grants.
 When \code{NULL}, uses the host user's default CLI login.}
 
 \item{resume}{Optional existing ACP session ID to resume on the agent side

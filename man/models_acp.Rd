@@ -7,20 +7,16 @@
 models_acp(agent = "claude", cwd = ".", profile = NULL)
 }
 \arguments{
-\item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
-\code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
-command (via \code{I("...")}) or character vector command argv (via
-\code{I(c("node", ...))}). On Windows, use argv for arguments containing
-spaces. Use \code{I(list(executable))} for an executable path with no arguments.
-A simple scalar command on Windows is split on whitespace.
-\code{"agy"} is accepted as an alias for \code{"antigravity"}.}
+\item{agent}{Agent name or command as in \code{\link[=chat_acp]{chat_acp()}}. On Windows, simple
+scalar commands supplied via \code{I("...")} are split on whitespace. Use
+explicit argv for paths or arguments containing spaces.}
 
 \item{cwd}{Optional working directory for inspection. Defaults to \code{"."}.}
 
 \item{profile}{Optional path to an isolated per-user credential profile
 directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}) for a Codex or Claude
-Code subscription sign-in. For Claude Code, the bridge blocks inherited
-credential overrides and rejects conflicting protected acpx grants.}
+Code subscription sign-in. The bridge blocks inherited authentication
+and routing overrides and rejects conflicting protected acpx grants.}
 }
 \value{
 A \code{data.frame} with columns \code{id} and \code{name}.
