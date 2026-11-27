@@ -116,6 +116,8 @@ chat_acp <- function(agent = "claude",
   cwd_is_temp <- is.null(cwd)
   if (cwd_is_temp) {
     cwd <- tempfile("acpr-chat-")
+    registered <- FALSE
+    on.exit(if (!registered) unlink(cwd, recursive = TRUE), add = TRUE)
     dir.create(cwd, recursive = TRUE, showWarnings = FALSE)
   } else {
     if (!is.character(cwd) || length(cwd) != 1L || is.na(cwd) || !dir.exists(cwd)) {
@@ -152,6 +154,7 @@ chat_acp <- function(agent = "claude",
       timeoutMs = if (is.null(timeout)) NULL else as.integer(round(timeout * 1000))
     )
   )
+  registered <- TRUE
 
   acp_register_shiny_cleanup(conv$id)
 

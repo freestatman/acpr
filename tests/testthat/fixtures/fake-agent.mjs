@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import readline from "node:readline";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
 if (process.argv.includes("--check-bridge-env") && "ACPR_BRIDGE_TOKEN" in process.env) {
@@ -15,6 +15,9 @@ if (profileIndex >= 0) {
   }
 }
 
+const startupIndex = process.argv.indexOf("--log-startup");
+if (startupIndex >= 0) appendFileSync(process.argv[startupIndex + 1], "started\n");
+
 const mode = process.env.FAKE_AGENT_MODE || "echo";
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
@@ -26,6 +29,8 @@ const sessions = new Map();
 const canResume = process.argv.includes("--resume");
 const logIndex = process.argv.findIndex((arg) => arg === "--resume" || arg === "--log-prompts");
 const eventLog = logIndex < 0 ? null : process.argv[logIndex + 1];
+const completionIndex = process.argv.indexOf("--complete-turn-on");
+const completionFile = completionIndex < 0 ? null : process.argv[completionIndex + 1];
 const largeModel = process.argv.includes("--alias") ? "fake-large[preview]" : "fake-large";
 const effortId = process.argv.includes("--thought-level") ? "effort" : "reasoning_effort";
 
@@ -44,7 +49,7 @@ function effortOption(value) {
   };
 }
 
-rl.on("line", (line) => {
+rl.on("line", async (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
 
@@ -195,6 +200,12 @@ rl.on("line", (line) => {
       if (promptText === "ambiguous usage") finalUsage = usage;
       if (promptText === "codex usage") {
         finalUsage = { inputTokens: 1500, cachedReadTokens: 500, outputTokens: 450, thoughtTokens: 50, totalTokens: 2500 };
+      }
+    }
+    if (completionFile && promptText.endsWith("slow divergent turn")) {
+      const deadline = Date.now() + 10000;
+      while (!existsSync(completionFile) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
       }
     }
     send({

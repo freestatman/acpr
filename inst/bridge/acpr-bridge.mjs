@@ -145,6 +145,10 @@ function agentEnvironmentOptions(agent, agentEnv) {
     "DEFAULT_AUTH_REQUEST",
     "MODEL_PROVIDER",
     "CODEX_API_KEY",
+    "CODEX_ACCESS_TOKEN",
+    "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+    "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+    "CODEX_APP_SERVER_LOGIN_CLIENT_ID",
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL"
   ];
@@ -471,6 +475,7 @@ async function handleChatCompletions(req, res, conv, original) {
   let firstChunk = true;
 
   const writeSseDelta = (delta, finishReason = null, usage) => {
+    if (res.destroyed) return;
     if (!res.headersSent) {
       res.writeHead(200, {
         "Content-Type": "text/event-stream",
@@ -547,6 +552,7 @@ async function handleChatCompletions(req, res, conv, original) {
     if (result.status === "cancelled") throw new Error("ACP turn cancelled.");
 
     const statusAfter = await conv.runtime.getStatus({ handle: session.handle });
+    if (res.destroyed) throw new Error("Completion client disconnected.");
     const before = statusBefore.usage?.perRequest ?? {};
     const after = statusAfter.usage?.perRequest ?? {};
     const usageKey = Object.keys(after).find((key) => !Object.hasOwn(before, key));
@@ -603,6 +609,7 @@ async function handleChatCompletions(req, res, conv, original) {
     } else {
       await closeSession(conv, session, "turn-failed");
     }
+    if (res.destroyed) return;
     if (res.headersSent) {
       res.write(`data: ${JSON.stringify({ error })}\n\n`);
       res.write("data: [DONE]\n\n");
