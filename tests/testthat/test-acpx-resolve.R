@@ -97,7 +97,7 @@ test_that("clearing broken CLI overrides selects the managed runtime", {
   )
   withr::local_options(acpr.acpx_path = NULL)
   withr::local_envvar(ACPR_ACPX = "")
-  expect_error(acp_acpx_runtime_path(), "acp_install", class = "acpr_error_not_installed")
+  expect_error(acp_acpx_runtime_path(), "acp_install\\(\\)", class = "acpr_error_not_installed")
   dir.create(dirname(shim), recursive = TRUE)
   dir.create(dirname(runtime), recursive = TRUE)
   file.create(shim, runtime)

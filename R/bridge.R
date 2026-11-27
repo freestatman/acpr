@@ -26,7 +26,7 @@ acp_acpx_runtime_path <- function(call = rlang::caller_env()) {
     c(
       "Could not locate {.code acpx/dist/runtime.js} next to {.path {bin}}.",
       i = "Repair the selected {.code acpx} installation.",
-      i = "For a missing or broken managed copy, run {.code acp_install(force = TRUE)}.",
+      i = "If you do not have a managed copy, install one with {.fn acp_install}.",
       i = "To select the managed copy, clear any {.code acpr.acpx_path} option and {.envvar ACPR_ACPX} environment variable."
     ),
     class = "acpr_error_not_installed",
