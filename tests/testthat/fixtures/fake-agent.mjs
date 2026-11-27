@@ -43,7 +43,14 @@ rl.on("line", (line) => {
       jsonrpc: "2.0",
       id,
       result: {
-        sessionId: `fake-session-${sessionCounter}`
+        sessionId: `fake-session-${sessionCounter}`,
+        models: process.argv.includes("--models") ? {
+          currentModelId: "fake-fast",
+          availableModels: [
+            { modelId: "fake-fast", name: "Fast" },
+            { modelId: "fake-large", name: "Large" }
+          ]
+        } : undefined
       }
     });
     return;

@@ -483,17 +483,10 @@ async function handleModels(req, res, url) {
   }
 
   try {
-    const registry = createAgentRegistry();
-    let cmdArgv;
-    if (agentCommand) {
-      cmdArgv = agentCommand.split(/\s+/).filter(Boolean);
-    } else {
-      const resolved = registry.resolve(agent);
-      cmdArgv = Array.isArray(resolved) ? resolved : resolved.split(/\s+/).filter(Boolean);
-    }
-
+    const agentArgv = url.searchParams.get("agentArgv");
+    const command = agentArgv ? JSON.parse(agentArgv) : agentCommand || createAgentRegistry().resolve(agent);
     const inspectOpts = {
-      agentCommand: cmdArgv,
+      agentCommand: command,
       cwd,
       timeoutMs: 30000
     };

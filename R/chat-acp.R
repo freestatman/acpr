@@ -11,6 +11,10 @@
 #' `permissions = "deny-all"`. Opt in to project access explicitly with `cwd`
 #' and `permissions`.
 #'
+#' Registering R tools, requesting native structured output, or sending image
+#' or document attachments raises `acpr_error_unsupported`. For schema-guided
+#' extraction from text, use [acp_structured()].
+#'
 #' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`,
 #'   `"gemini"`, `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw
 #'   command (via `I("...")`) or character vector command argv (via
@@ -32,6 +36,8 @@
 #' @param timeout Optional per-turn timeout in seconds.
 #' @param echo Passed to [ellmer::chat_openai_compatible()]. Defaults to `NULL`
 #'   (uses `ellmer`'s default `"none"`/`"output"` behaviour).
+#' @param params Optional [ellmer::params()]. Supplying model parameters raises
+#'   an `acpr_error_unsupported` condition.
 #' @param chat An `ellmer::Chat` created by `chat_acp()`.
 #'
 #' @return
@@ -49,25 +55,18 @@ chat_acp <- function(agent = "claude",
                      resume = NULL,
                      show_activity = FALSE,
                      timeout = NULL,
-                     echo = NULL) {
+                     echo = NULL,
+                     params = NULL) {
   rlang::check_dots_empty()
   permissions <- rlang::arg_match(permissions)
 
-  is_custom_cmd <- inherits(agent, "AsIs")
-  if (is_custom_cmd) {
-    agent_cmd <- unclass(agent)
-    if (!is.character(agent_cmd) || length(agent_cmd) < 1L || any(is.na(agent_cmd)) || !all(nzchar(agent_cmd))) {
-      acpr_abort("{.arg agent} command must be a non-empty character vector.", class = "acpr_error_usage")
-    }
-    agent_name <- "custom"
-  } else {
-    if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
-      acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
-    }
-    resolved <- acp_resolve_agent_command(agent)
-    agent_name <- resolved$name
-    agent_cmd <- resolved$argv
+  if (length(params)) {
+    acpr_abort("ACP chats do not support model {.arg params}. Omit {.arg params} to continue.",
+               class = "acpr_error_unsupported")
   }
+  resolved <- acp_resolve_agent_command(agent)
+  agent_name <- resolved$name
+  agent_cmd <- resolved$argv
 
   if (!is.null(system_prompt) && (!is.character(system_prompt) || length(system_prompt) != 1L || is.na(system_prompt))) {
     acpr_abort("{.arg system_prompt} must be `NULL` or a character scalar.", class = "acpr_error_usage")
@@ -134,22 +133,67 @@ chat_acp <- function(agent = "claude",
   acp_register_shiny_cleanup(conv$id)
 
   conv_token <- conv$token
-  chat_args <- list(
+  compatible <- ellmer::chat_openai_compatible(
     base_url = paste0(info$url, "/v1"),
     name = paste0("acpx/", agent_name),
-    system_prompt = system_prompt,
     credentials = function() conv_token,
     model = model %||% agent_name,
-    preserve_thinking = TRUE
+    preserve_thinking = TRUE,
+    echo = echo
   )
-  if (!is.null(echo)) {
-    chat_args$echo <- echo
-  }
-
-  chat <- do.call(ellmer::chat_openai_compatible, chat_args)
+  chat <- AcpChat$new(
+    provider = compatible$get_provider(),
+    model = compatible$get_model_object(),
+    system_prompt = system_prompt,
+    echo = echo
+  )
+  chat$on_request_start(acp_check_chat_contents)
   attr(chat, "acpr_conversation_id") <- conv$id
   attr(chat, "acpr_agent") <- agent_name
   chat
+}
+
+acp_unsupported_structured <- function(...) {
+  acpr_abort(
+    "Native structured output is unavailable for ACP chats. Use {.fn acp_structured} for schema-guided extraction.",
+    class = "acpr_error_unsupported"
+  )
+}
+
+# Keep ellmer's public chat interface, checking unsupported operations before
+# ellmer changes the tool list or sends an HTTP request.
+AcpChat <- R6::R6Class(
+  "AcpChat",
+  inherit = ellmer::Chat,
+  public = list(
+    register_tool = function(tool) {
+      acpr_abort("ACP chats do not support R tools. Use a chat without registered tools.",
+                 class = "acpr_error_unsupported")
+    },
+    chat_structured = acp_unsupported_structured,
+    chat_structured_async = acp_unsupported_structured,
+    stream = function(..., type = NULL, stream = c("text", "content"), controller = NULL) {
+      if (!is.null(type)) acp_unsupported_structured()
+      super$stream(..., stream = stream, controller = controller)
+    },
+    stream_async = function(..., type = NULL, tool_mode = c("concurrent", "sequential"),
+                            stream = c("text", "content"), controller = NULL) {
+      if (!is.null(type)) acp_unsupported_structured()
+      super$stream_async(..., tool_mode = tool_mode, stream = stream, controller = controller)
+    }
+  )
+)
+
+acp_check_chat_contents <- function(turns) {
+  for (turn in turns) {
+    for (content in attr(turn, "contents", exact = TRUE)) {
+      if (inherits(content, c("ellmer::ContentImage", "ellmer::ContentPDF", "ellmer::ContentDocument",
+                              "ellmer::ContentUploaded"))) {
+        acpr_abort("ACP chats cannot forward images, PDFs, or other documents. Supply text instead.",
+                   class = "acpr_error_unsupported")
+      }
+    }
+  }
 }
 
 #' @rdname chat_acp

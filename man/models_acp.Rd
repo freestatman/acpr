@@ -8,7 +8,9 @@ models_acp(agent = "claude", cwd = ".", profile = NULL)
 }
 \arguments{
 \item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
-\code{"gemini"}).}
+\code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
+command (via \code{I("...")}) or character vector command argv (via
+\code{I(c("node", ...))}). \code{"agy"} is accepted as an alias for \code{"antigravity"}.}
 
 \item{cwd}{Optional working directory for inspection. Defaults to \code{"."}.}
 

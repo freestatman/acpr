@@ -3,8 +3,7 @@
 #' Queries the agent's ACP adapter through the local `acpr` bridge and returns
 #' the models it advertises.
 #'
-#' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`,
-#'   `"gemini"`).
+#' @inheritParams chat_acp
 #' @param cwd Optional working directory for inspection. Defaults to `"."`.
 #' @param profile Optional path to an isolated per-user credential profile
 #'   directory (for example from [acp_profile_dir()]).
@@ -12,20 +11,21 @@
 #' @return A `data.frame` with columns `id` and `name`.
 #' @export
 models_acp <- function(agent = "claude", cwd = ".", profile = NULL) {
-  if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
-    acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
-  }
+  resolved <- acp_resolve_agent_command(agent)
   if (!is.character(cwd) || length(cwd) != 1L || is.na(cwd) || !dir.exists(cwd)) {
     acpr_abort("{.arg cwd} must be an existing directory: {.path {cwd}}.", class = "acpr_error_usage")
   }
 
-  resolved <- acp_resolve_agent_command(agent)
   query <- list(
     agent = resolved$name,
     cwd = normalizePath(cwd, mustWork = TRUE)
   )
   if (!is.null(resolved$argv)) {
-    query$agentCommand <- paste(resolved$argv, collapse = " ")
+    if (length(resolved$argv) == 1L) {
+      query$agentCommand <- resolved$argv
+    } else {
+      query$agentArgv <- jsonlite::toJSON(resolved$argv)
+    }
   }
   overlay <- acp_profile_env(resolved$name, profile)
   if (length(overlay) > 0L) {

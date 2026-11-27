@@ -55,7 +55,13 @@ acp_normalize_agent <- function(agent) {
 acp_resolve_agent_command <- function(agent) {
   if (inherits(agent, "AsIs")) {
     cmd <- unclass(agent)
-    return(list(name = "custom", argv = as.character(cmd)))
+    if (!is.character(cmd) || !length(cmd) || anyNA(cmd) || !all(nzchar(cmd))) {
+      acpr_abort("{.arg agent} command must be a non-empty character vector.", class = "acpr_error_usage")
+    }
+    return(list(name = "custom", argv = cmd))
+  }
+  if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
+    acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
   }
 
   norm <- acp_normalize_agent(agent)

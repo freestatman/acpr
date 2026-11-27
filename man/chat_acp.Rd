@@ -16,7 +16,8 @@ chat_acp(
   resume = NULL,
   show_activity = FALSE,
   timeout = NULL,
-  echo = NULL
+  echo = NULL,
+  params = NULL
 )
 
 acp_chat_close(chat)
@@ -54,6 +55,9 @@ own tool calls in the assistant stream. Defaults to \code{FALSE}.}
 \item{echo}{Passed to \code{\link[ellmer:chat_openai_compatible]{ellmer::chat_openai_compatible()}}. Defaults to \code{NULL}
 (uses \code{ellmer}'s default \code{"none"}/\code{"output"} behaviour).}
 
+\item{params}{Optional \code{\link[ellmer:params]{ellmer::params()}}. Supplying model parameters raises
+an \code{acpr_error_unsupported} condition.}
+
 \item{chat}{An \code{ellmer::Chat} created by \code{chat_acp()}.}
 }
 \value{
@@ -75,4 +79,8 @@ By default, \code{chat_acp()} runs in \strong{plain chat} mode: an empty tempora
 working directory, client filesystem and terminal callbacks off, and
 \code{permissions = "deny-all"}. Opt in to project access explicitly with \code{cwd}
 and \code{permissions}.
+
+Registering R tools, requesting native structured output, or sending image
+or document attachments raises \code{acpr_error_unsupported}. For schema-guided
+extraction from text, use \code{\link[=acp_structured]{acp_structured()}}.
 }
