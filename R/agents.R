@@ -95,7 +95,6 @@ acp_resolve_bridge_agent <- function(agent) {
     if (!nzchar(canonical)) {
       acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
     }
-    canonical <- acp_normalize_agent(canonical)
     if (canonical %in% acp_agent_registry()$name) agent <- canonical
   }
   resolved <- acp_resolve_agent_command(agent)

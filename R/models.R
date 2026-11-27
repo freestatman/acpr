@@ -9,9 +9,11 @@
 #'   explicit argv for paths or arguments containing spaces.
 #' @param cwd Optional working directory for inspection. Defaults to `"."`.
 #' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]) for a Codex or Claude
-#'   Code subscription sign-in. The bridge blocks inherited authentication
-#'   and routing overrides and rejects conflicting protected acpx grants.
+#'   directory (for example from [acp_profile_dir()]) for a Codex subscription
+#'   sign-in. The bridge blocks inherited authentication and routing overrides
+#'   and rejects conflicting protected acpx grants. It rejects explicit Claude
+#'   Code profiles because it cannot verify the effect of project and managed
+#'   settings before launch.
 #'
 #' @return A `data.frame` with columns `id` and `name`.
 #' @export

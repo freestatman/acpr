@@ -131,41 +131,26 @@ function discoveryCommandForPlatform(command) {
 function agentEnvironmentOptions(agent, agentEnv) {
   if (!agentEnv || Object.keys(agentEnv).length === 0) return {};
 
-  let blocked;
   if (agent === "claude" && agentEnv.CLAUDE_CONFIG_DIR) {
-    blocked = [
-      "CLAUDE_CONFIG_DIR",
-      "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-      "CLAUDE_CODE_OAUTH_TOKEN",
-      "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
-      "CLAUDE_CODE_USE_ANTHROPIC_AWS",
-      "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
-      "CLAUDE_CODE_USE_BEDROCK",
-      "CLAUDE_CODE_USE_FOUNDRY",
-      "CLAUDE_CODE_USE_MANTLE",
-      "CLAUDE_CODE_USE_VERTEX",
-      "ANTHROPIC_AUTH_TOKEN",
-      "ANTHROPIC_API_KEY",
-      "ANTHROPIC_PROFILE",
-      "ANTHROPIC_BASE_URL",
-      "ANTHROPIC_CUSTOM_HEADERS"
-    ];
-  } else if (agent === "codex" && agentEnv.CODEX_HOME) {
-    blocked = [
-      "CODEX_HOME",
-      "CODEX_CONFIG",
-      "DEFAULT_AUTH_REQUEST",
-      "MODEL_PROVIDER",
-      "CODEX_API_KEY",
-      "OPENAI_API_KEY",
-      "OPENAI_BASE_URL"
-    ];
-  } else {
-    return { agentProcessEnv: agentEnv };
+    throw Object.assign(
+      new Error("The bridge cannot verify an isolated Claude profile before project and managed settings are applied."),
+      { code: "ACP_BACKEND_UNSUPPORTED_CONTROL" }
+    );
   }
+  if (agent !== "codex" || !agentEnv.CODEX_HOME) return { agentProcessEnv: agentEnv };
+
+  const blocked = [
+    "CODEX_HOME",
+    "CODEX_CONFIG",
+    "DEFAULT_AUTH_REQUEST",
+    "MODEL_PROVIDER",
+    "CODEX_API_KEY",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL"
+  ];
   for (const name of Object.keys(process.env)) {
     const key = process.platform === "win32" ? name.toUpperCase() : name;
-    if (!key.startsWith("ACPX_AUTH_")) continue;
+    if (!key.startsWith("ACPX_AUTH_") || !process.env[name]?.trim()) continue;
     const target = key.slice("ACPX_AUTH_".length).trim()
       .replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase();
     if (blocked.includes(target)) {
@@ -237,9 +222,10 @@ async function closeSession(conv, session, reason) {
   }
 }
 
-async function retainSession(conv, session, original) {
+async function retainSession(conv, session, original, replaced = null) {
   const cached = conv.session;
-  if (original && conversationsById.has(conv.id) && (!cached || (session.borrowed && !cached.borrowed))) {
+  const canRetain = !cached || (!cached.borrowed && (session.borrowed || cached === replaced));
+  if (original && conversationsById.has(conv.id) && canRetain) {
     conv.session = session;
     if (cached) await closeSession(conv, cached, "session-not-retained");
   } else {
@@ -455,9 +441,6 @@ async function handleChatCompletions(req, res, conv, original) {
       if (cached.failure) throw new Error(cached.failure);
       session = cached;
       conv.session = null;
-    } else if (cached && !cached.borrowed) {
-      conv.session = null;
-      await closeSession(conv, cached, "history-diverged");
     }
     session ??= await startConversationSession(conv, systemPrompt, original);
     await configureSession(conv, session, requestedModel);
@@ -574,7 +557,7 @@ async function handleChatCompletions(req, res, conv, original) {
       hashMessage("user", latestUser.text),
       hashMessage("assistant", assistantText)
     ];
-    await retainSession(conv, session, original);
+    await retainSession(conv, session, original, cached === session ? null : cached);
 
     if (stream) {
       if (firstChunk) {

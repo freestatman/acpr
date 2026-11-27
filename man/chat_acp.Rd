@@ -44,9 +44,11 @@ temporary directory scoped to this chat.}
 \code{"approve-reads"}, or \code{"approve-all"}.}
 
 \item{profile}{Optional path to an isolated per-user credential profile
-directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}) for a Codex or Claude
-Code subscription sign-in. The bridge blocks inherited authentication
-and routing overrides and rejects conflicting protected acpx grants.
+directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}) for a Codex subscription
+sign-in. The bridge blocks inherited authentication and routing overrides
+and rejects conflicting protected acpx grants. It rejects explicit Claude
+Code profiles because it cannot verify the effect of project and managed
+settings before launch.
 When \code{NULL}, uses the host user's default CLI login.}
 
 \item{resume}{Optional existing ACP session ID to resume on the agent side

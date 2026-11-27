@@ -33,9 +33,11 @@
 #' @param permissions Permission policy passed to `acpx`: `"deny-all"` (default),
 #'   `"approve-reads"`, or `"approve-all"`.
 #' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]) for a Codex or Claude
-#'   Code subscription sign-in. The bridge blocks inherited authentication
-#'   and routing overrides and rejects conflicting protected acpx grants.
+#'   directory (for example from [acp_profile_dir()]) for a Codex subscription
+#'   sign-in. The bridge blocks inherited authentication and routing overrides
+#'   and rejects conflicting protected acpx grants. It rejects explicit Claude
+#'   Code profiles because it cannot verify the effect of project and managed
+#'   settings before launch.
 #'   When `NULL`, uses the host user's default CLI login.
 #' @param resume Optional existing ACP session ID to resume on the agent side
 #'   (`resumeSessionId`). The session is opened on the first turn and released

@@ -42,6 +42,7 @@ test_that("chat and discovery preserve profile identity and explicit one-element
   requests <- list()
   local_mocked_bindings(
     acp_bridge_start = function() list(url = "http://127.0.0.1:1"),
+    acp_which = function(command) if (identical(command, "agy")) "/local/agy" else "",
     acp_bridge_request = function(method, path, body = NULL, query = NULL) {
       requests[[path]] <<- if (is.null(query)) body else query
       list(id = "test-chat", token = "test-token", detachedToken = "test-detached", data = list())
@@ -66,6 +67,19 @@ test_that("chat and discovery preserve profile identity and explicit one-element
   models_acp(" ./LocalAdapter")
   expect_identical(requests[["/v1/conversations"]]$agent, " ./LocalAdapter")
   expect_identical(requests[["/v1/models"]]$agent, " ./LocalAdapter")
+
+  for (name in c("AgY", " agy ")) {
+    chat_acp(name)
+    models_acp(name)
+    expect_identical(requests[["/v1/conversations"]]$agent, name)
+    expect_identical(requests[["/v1/models"]]$agent, name)
+    expect_null(requests[["/v1/conversations"]]$agentCommand)
+    expect_null(requests[["/v1/models"]]$agentCommand)
+  }
+  chat_acp("agy")
+  models_acp("agy")
+  expect_identical(requests[["/v1/conversations"]]$agentCommand, list("/local/agy", "acp", "--stdio"))
+  expect_identical(jsonlite::fromJSON(requests[["/v1/models"]]$agentCommand), c("/local/agy", "acp", "--stdio"))
 
   executable <- "C:/Program Files/ACP Agent/agent.exe"
   chat_acp(I(list(executable)))
@@ -109,9 +123,6 @@ test_that("chat and discovery isolate profile authentication and routing", {
   fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
   profile <- normalizePath(withr::local_tempdir())
   withr::local_envvar(c(
-    CLAUDE_CODE_OAUTH_TOKEN = "synthetic-host-token",
-    ANTHROPIC_BASE_URL = "https://gateway.invalid",
-    ANTHROPIC_CUSTOM_HEADERS = "Authorization: synthetic",
     CODEX_HOME = file.path(profile, "synthetic-host-home"),
     CODEX_CONFIG = "{}",
     DEFAULT_AUTH_REQUEST = "{}",
@@ -119,34 +130,46 @@ test_that("chat and discovery isolate profile authentication and routing", {
     CODEX_API_KEY = "synthetic-codex-key",
     OPENAI_API_KEY = "synthetic-openai-key",
     OPENAI_BASE_URL = "https://gateway.invalid",
-    ACPX_AUTH_CLAUDE_CODE_OAUTH_TOKEN = NA,
-    ACPX_AUTH_CODEX_HOME = NA
+    ACPX_AUTH_CODEX_HOME = "",
+    ACPX_AUTH_CODEX_API_KEY = " \t "
   ))
   local_mocked_bindings(acp_resolve_bridge_agent = function(agent) {
-    profile_args <- switch(agent,
-      claude = c("CLAUDE_CONFIG_DIR", profile, "CLAUDE_CODE_OAUTH_TOKEN",
-                 "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"),
-      codex = c("CODEX_HOME", profile, "CODEX_CONFIG", "DEFAULT_AUTH_REQUEST", "MODEL_PROVIDER",
-                "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL")
-    )
+    profile_args <- c("CODEX_HOME", profile, "CODEX_CONFIG", "DEFAULT_AUTH_REQUEST", "MODEL_PROVIDER",
+                      "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL")
     list(name = agent, argv = as.list(c("node", fixture, "--models", "--check-profile-env", profile_args)))
   })
-  for (agent in c("claude", "codex")) {
-    chat <- chat_acp(agent, profile = profile, echo = "none")
-    expect_identical(as.character(chat$chat("isolated")), "Echo (fake-fast): isolated")
-    expect_identical(models_acp(agent, profile = profile)$id, c("fake-fast", "fake-large"))
-  }
+  chat <- chat_acp("codex", profile = profile, echo = "none")
+  expect_identical(as.character(chat$chat("isolated")), "Echo (fake-fast): isolated")
+  expect_identical(models_acp("codex", profile = profile)$id, c("fake-fast", "fake-large"))
 
   acp_bridge_stop()
-  withr::local_envvar(c(
-    ACPX_AUTH_CLAUDE_CODE_OAUTH_TOKEN = "synthetic-protected-token",
-    ACPX_AUTH_CODEX_HOME = file.path(profile, "synthetic-protected-home")
-  ))
-  for (agent in c("claude", "codex")) {
-    expect_error(chat_acp(agent, cwd = profile, profile = profile), class = "acpr_error_unsupported")
-    expect_error(models_acp(agent, profile = profile), class = "acpr_error_unsupported")
-  }
+  withr::local_envvar(ACPX_AUTH_CODEX_HOME = file.path(profile, "synthetic-protected-home"))
+  expect_error(chat_acp("codex", cwd = profile, profile = profile), class = "acpr_error_unsupported")
+  expect_error(models_acp("codex", profile = profile), class = "acpr_error_unsupported")
   expect_equal(acp_bridge_status()$conversations, 0)
+})
+
+test_that("Claude profiles fail closed before project settings can apply", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  acp_bridge_stop()
+  on.exit(acp_bridge_stop(), add = TRUE)
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  project <- withr::local_tempdir()
+  profile <- withr::local_tempdir()
+  local_mocked_bindings(acp_resolve_bridge_agent = function(agent) {
+    list(name = agent, argv = list("node", fixture, "--models"))
+  })
+  expect_error(chat_acp("claude", cwd = project, profile = profile),
+               "project and managed settings", class = "acpr_error_unsupported")
+  dir.create(file.path(project, ".claude"))
+  jsonlite::write_json(list(apiKeyHelper = "synthetic-helper"),
+                      file.path(project, ".claude", "settings.json"), auto_unbox = TRUE)
+  expect_error(chat_acp("claude", cwd = project, profile = profile), class = "acpr_error_unsupported")
+  expect_error(models_acp("claude", cwd = project, profile = profile), class = "acpr_error_unsupported")
+  expect_equal(acp_bridge_status()$conversations, 0)
+  chat <- chat_acp("claude", cwd = project, echo = "none")
+  expect_identical(as.character(chat$chat("unprofiled")), "Echo (fake-fast): unprofiled")
+  expect_identical(models_acp("claude", cwd = project)$id, c("fake-fast", "fake-large"))
 })
 
 test_that("acp_warn_if_deployed warns once when Connect env var is set", {
@@ -433,7 +456,15 @@ test_that("HTTP model rejections preserve chat history and the warm owned sessio
   expect_error(await_chat_result(coro::async_collect(chat$stream_async("async stream rejected"))),
                "no-such-model", class = "acpr_error_unsupported")
   expect_identical(chat$get_turns(), turns)
+  chat$set_system_prompt("Temporary instructions")
+  expect_error(chat$chat("rejected with edited instructions"), "no-such-model",
+               class = "acpr_error_unsupported")
+  expect_error(coro::collect(chat$stream("stream rejected with edited instructions")),
+               "no-such-model", class = "acpr_error_unsupported")
   chat$set_model("fake-fast")
+  expect_error(chat$chat("fail fork"), "Fake prompt rejected", class = "acpr_error_agent")
+  chat$set_system_prompt(NULL)
+  expect_identical(chat$get_turns(), turns)
   expect_identical(as.character(chat$chat("recall")), "first")
 
   compacted <- list(ellmer::UserTurn("summary"), ellmer::AssistantTurn("acknowledged"))
