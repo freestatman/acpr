@@ -247,14 +247,24 @@ function conversationError(err) {
 
 function completionUsage(usage) {
   if (!usage) return undefined;
-  const { inputTokens, outputTokens, totalTokens, cachedReadTokens, cachedWriteTokens } = usage;
-  const promptCounts = [inputTokens, cachedReadTokens, cachedWriteTokens];
+  const { inputTokens, outputTokens, totalTokens, cachedReadTokens, cachedWriteTokens, thoughtTokens } = usage;
+  const cached = (cachedReadTokens ?? 0) + (cachedWriteTokens ?? 0);
+  let promptTokens = inputTokens;
+  let cacheDetails;
+  if (cached > 0) {
+    promptTokens = undefined;
+    const excess = totalTokens - inputTokens - outputTokens;
+    if (!(thoughtTokens > 0) && excess === cached) promptTokens = inputTokens + cached;
+    if (!(thoughtTokens > 0) && excess === 0 && cached <= inputTokens) promptTokens = inputTokens;
+    if (promptTokens !== undefined && cachedReadTokens != null) {
+      cacheDetails = { cached_tokens: cachedReadTokens };
+    }
+  }
   return {
-    prompt_tokens: promptCounts.some((count) => count != null)
-      ? promptCounts.reduce((sum, count) => sum + (count ?? 0), 0) : undefined,
+    prompt_tokens: promptTokens,
     completion_tokens: outputTokens,
     total_tokens: totalTokens,
-    prompt_tokens_details: cachedReadTokens != null ? { cached_tokens: cachedReadTokens } : undefined
+    prompt_tokens_details: cacheDetails
   };
 }
 
@@ -280,10 +290,10 @@ async function configureSession(conv, session, model) {
   session.selection = model;
 }
 
-async function startConversationSession(conv, systemPrompt) {
+async function startConversationSession(conv, systemPrompt, ownsResume) {
   conv.sessionCounter += 1;
-  const resumeSessionId = conv.cfg.resumeSessionId || undefined;
-  conv.cfg.resumeSessionId = null;
+  const resumeSessionId = ownsResume ? conv.cfg.resumeSessionId || undefined : undefined;
+  if (resumeSessionId) conv.cfg.resumeSessionId = null;
   const ensureInput = {
     sessionKey: `acpr-${conv.id}-${conv.sessionCounter}`,
     agent: conv.agentName,
@@ -378,14 +388,17 @@ async function handleChatCompletions(req, res, conv) {
   const priorHashes = priorMessages.map((m) => hashMessage(m.role, m.text));
 
   const cached = conv.session;
+  const ownsResume = req.headers["x-acpr-resume-owner"] === "1";
+  const canReuse = !cached?.borrowed || ownsResume;
   const isPrefixMatch =
+    canReuse &&
     cached?.turnHashes != null &&
     cached.systemPrompt === systemPrompt &&
     priorHashes.length === cached.turnHashes.length &&
     priorHashes.every((h, idx) => h === cached.turnHashes[idx]);
-  const isUnusedBorrowed = cached?.borrowed && cached.turnHashes === null;
+  const isUnusedBorrowed = canReuse && cached?.borrowed && cached.turnHashes === null;
 
-  const requestedModel = body.model && body.model !== `acpr-default-${conv.id}` ? body.model : null;
+  const requestedModel = body.model && body.model !== "acpr/default" ? body.model : null;
   let session;
   let statusBefore;
 
@@ -398,11 +411,11 @@ async function handleChatCompletions(req, res, conv) {
       conv.session = null;
       await closeSession(conv, cached, "history-diverged");
     }
-    session ??= await startConversationSession(conv, systemPrompt);
+    session ??= await startConversationSession(conv, systemPrompt, ownsResume);
     await configureSession(conv, session, requestedModel);
     statusBefore = await conv.runtime.getStatus({ handle: session.handle });
   } catch (err) {
-    if (session?.borrowed) {
+    if (session && (session.borrowed || isPrefixMatch)) {
       await retainSession(conv, session);
     } else if (session) {
       await closeSession(conv, session, "session-configuration-failed");
@@ -547,11 +560,14 @@ async function handleChatCompletions(req, res, conv) {
     }
   } catch (err) {
     const error = conversationError(err);
+    const promptSubmitted = await submitted;
     if (session.borrowed) {
-      if (await submitted) {
+      if (promptSubmitted) {
         session.failure = `Resumed ACP turn failed after submission: ${error.message} Reopen the native session to continue.`;
         error.message = session.failure;
       }
+      await retainSession(conv, session);
+    } else if (isPrefixMatch && !promptSubmitted) {
       await retainSession(conv, session);
     } else {
       await closeSession(conv, session, "turn-failed");

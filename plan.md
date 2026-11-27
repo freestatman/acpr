@@ -105,6 +105,7 @@ flowchart TD
 - The bridge stores a fingerprint (hash) of each turn it has seen per conversation.
   - If the incoming messages extend the known prefix, send only the new user message to the existing ACP session.
   - If they diverge (`set_turns()`, `$clone()`, edited history), open a fresh ACP session and seed it with a transcript of the prior turns, then send the new message.
+  - The original chat owns a resumed native session. Clones and parallel calls replay the R-visible transcript on separate handles. In v0.1 those handles may be retired between turns while the original retains the resumed session.
 - Idle conversations are closed after a TTL; `DELETE` on Shiny session end.
 
 ### 5.3 Feature mapping
@@ -122,8 +123,8 @@ flowchart TD
 | Images / PDFs | Classed error unless the agent advertises image content | Phase 3 |
 | `get_tokens()` | Filled when the adapter reports usage | |
 | `get_cost()` | `NA`: subscription, not metered | |
-| `parallel_chat()` | Supported. Each concurrent request can start an adapter process. | Automatic process-count warning after v0.1.0 |
-| `batch_chat()` | Classed error | |
+| `parallel_chat()` | Supported. Each concurrent request can start an adapter process. Unsupported requests surface through ellmer's HTTP errors. | ACPR error classes and an automatic process-count warning after v0.1.0 |
+| `batch_chat()` | Ellmer rejects batch calls at its provider capability check. | ACPR classed error after v0.1.0 |
 
 ### 5.4 Tool bridge (Phase 4, needs a spike)
 

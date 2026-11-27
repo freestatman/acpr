@@ -59,8 +59,9 @@ acp_normalize_agent <- function(agent) {
 acp_resolve_agent_command <- function(agent) {
   if (inherits(agent, "AsIs")) {
     cmd <- unclass(agent)
-    if (!is.character(cmd) || !length(cmd) || anyNA(cmd) || !all(nzchar(cmd))) {
-      acpr_abort("{.arg agent} command must be a non-empty character vector.", class = "acpr_error_usage")
+    if (!is.character(cmd) || !length(cmd) || anyNA(cmd) || !nzchar(cmd[[1L]])) {
+      acpr_abort("{.arg agent} requires a non-empty executable and non-missing arguments.",
+                 class = "acpr_error_usage")
     }
     return(list(name = "custom", argv = cmd))
   }
@@ -82,13 +83,12 @@ acp_resolve_agent_command <- function(agent) {
 
 acp_resolve_bridge_agent <- function(agent) {
   if (inherits(agent, "AsIs") && is.list(agent)) {
-    if (!length(agent) || !all(vapply(agent, function(arg) {
-      is.character(arg) && length(arg) == 1L && !is.na(arg) && nzchar(arg)
-    }, logical(1)))) {
-      acpr_abort("{.arg agent} argv must be a non-empty list of non-empty strings.",
+    if (length(agent) != 1L || !is.character(agent[[1L]]) || length(agent[[1L]]) != 1L ||
+        is.na(agent[[1L]]) || !nzchar(agent[[1L]])) {
+      acpr_abort("Use {.code I(list(executable))} for one executable or {.code I(c(executable, args))} for argv.",
                  class = "acpr_error_usage")
     }
-    return(list(name = "custom", argv = lapply(unname(agent), unname)))
+    return(list(name = "custom", argv = list(unname(agent[[1L]]))))
   }
   resolved <- acp_resolve_agent_command(agent)
   command <- unname(resolved$argv)

@@ -33,7 +33,8 @@ A simple scalar command on Windows is split on whitespace.
 
 \item{system_prompt}{Optional system prompt string.}
 
-\item{model}{Optional model identifier advertised by the agent.}
+\item{model}{Optional model identifier advertised by the agent. The stable
+label \code{"acpr/default"} lets the adapter choose its model.}
 
 \item{...}{Must be empty; reserved for future extensions.}
 
@@ -49,7 +50,9 @@ When \code{NULL}, uses the host user's default CLI login.}
 
 \item{resume}{Optional existing ACP session ID to resume on the agent side
 (\code{resumeSessionId}). The session is opened on the first turn and released
-locally when ACPR retires the handle.}
+locally when ACPR retires the handle. Clones and parallel requests replay
+the R-visible transcript in separate sessions. Their native handles can
+be retired between turns while the original retains the resumed session.}
 
 \item{show_activity}{If \code{TRUE}, include short status lines for the agent's
 own tool calls in the assistant stream. Defaults to \code{FALSE}.}
@@ -88,8 +91,8 @@ and \code{permissions}. Printing the chat shows the active directory and policy.
 
 Chat methods raise \code{acpr_error_unsupported} for R tools, imported tool
 history, native structured output, and image or document attachments.
-Direct chat and stream methods preserve classed bridge errors. Ellmer
-handles parallel HTTP errors and batch capability errors itself. Each
+Direct chat and stream methods preserve classed bridge errors. In v0.1,
+ellmer's parallel and batch helpers report their own errors. Each
 concurrent request can start an adapter process. For schema-guided
 extraction from text, use \code{\link[=acp_structured]{acp_structured()}}.
 }

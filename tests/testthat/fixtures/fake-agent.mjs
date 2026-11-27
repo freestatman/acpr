@@ -166,17 +166,22 @@ rl.on("line", (line) => {
 
     const usage = { inputTokens: 20, outputTokens: 7, cachedReadTokens: 1000, cachedWriteTokens: 80 };
     if (process.argv.includes("--usage") && promptText === "usage update") {
+      const inclusive = { inputTokens: 14183, outputTokens: 47, cachedReadTokens: 6656, totalTokens: 14230 };
       send({
         jsonrpc: "2.0",
         method: "session/update",
-        params: { sessionId, update: { sessionUpdate: "usage_update", used: 18, size: 1000, _meta: { usage } } }
+        params: { sessionId, update: { sessionUpdate: "usage_update", used: 18, size: 1000, _meta: { usage: inclusive } } }
       });
+    }
+    let finalUsage;
+    if (process.argv.includes("--usage")) {
+      if (promptText === "final usage") finalUsage = { ...usage, totalTokens: 1107 };
+      if (promptText === "ambiguous usage") finalUsage = usage;
     }
     send({
       jsonrpc: "2.0",
       id,
-      result: { stopReason: "end_turn", usage: process.argv.includes("--usage") && promptText === "final usage"
-        ? { ...usage, totalTokens: 1112 } : undefined }
+      result: { stopReason: "end_turn", usage: finalUsage }
     });
     return;
   }

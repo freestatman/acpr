@@ -13,8 +13,8 @@
 #'
 #' Chat methods raise `acpr_error_unsupported` for R tools, imported tool
 #' history, native structured output, and image or document attachments.
-#' Direct chat and stream methods preserve classed bridge errors. Ellmer
-#' handles parallel HTTP errors and batch capability errors itself. Each
+#' Direct chat and stream methods preserve classed bridge errors. In v0.1,
+#' ellmer's parallel and batch helpers report their own errors. Each
 #' concurrent request can start an adapter process. For schema-guided
 #' extraction from text, use [acp_structured()].
 #'
@@ -26,7 +26,8 @@
 #'   A simple scalar command on Windows is split on whitespace.
 #'   `"agy"` is accepted as an alias for `"antigravity"`.
 #' @param system_prompt Optional system prompt string.
-#' @param model Optional model identifier advertised by the agent.
+#' @param model Optional model identifier advertised by the agent. The stable
+#'   label `"acpr/default"` lets the adapter choose its model.
 #' @param ... Must be empty; reserved for future extensions.
 #' @param cwd Working directory for the agent. `NULL` (default) creates an empty
 #'   temporary directory scoped to this chat.
@@ -37,7 +38,9 @@
 #'   When `NULL`, uses the host user's default CLI login.
 #' @param resume Optional existing ACP session ID to resume on the agent side
 #'   (`resumeSessionId`). The session is opened on the first turn and released
-#'   locally when ACPR retires the handle.
+#'   locally when ACPR retires the handle. Clones and parallel requests replay
+#'   the R-visible transcript in separate sessions. Their native handles can
+#'   be retired between turns while the original retains the resumed session.
 #' @param show_activity If `TRUE`, include short status lines for the agent's
 #'   own tool calls in the assistant stream. Defaults to `FALSE`.
 #' @param timeout Optional per-turn timeout in seconds.
@@ -147,21 +150,39 @@ chat_acp <- function(agent = "claude",
   acp_register_shiny_cleanup(conv$id)
 
   conv_token <- conv$token
-  compatible <- ellmer::chat_openai_compatible(
-    base_url = paste0(info$url, "/v1"),
-    name = paste0("acpx/", agent_name),
-    credentials = function() conv_token,
-    model = model %||% paste0("acpr-default-", conv$id),
-    preserve_thinking = TRUE,
-    echo = echo
-  )
+  if (is.null(echo) || identical(echo, c("none", "output", "all"))) {
+    echo <- getOption("ellmer_echo", if (rlang::env_is_user_facing(environment())) "output" else "none")
+  }
+  resume_context <- if (!is.null(resume)) new.env(parent = emptyenv())
+  new_compatible <- function(credentials, echo) {
+    ellmer::chat_openai_compatible(
+      base_url = paste0(info$url, "/v1"),
+      name = paste0("acpx/", agent_name),
+      credentials = credentials,
+      model = model %||% "acpr/default",
+      preserve_thinking = TRUE,
+      echo = echo
+    )
+  }
+  compatible <- new_compatible(function() {
+    if (isTRUE(resume_context$owner)) {
+      list(Authorization = paste("Bearer", conv_token), `X-ACPR-Resume-Owner` = "1")
+    } else {
+      conv_token
+    }
+  }, echo)
+  detached_provider <- if (!is.null(resume_context)) {
+    new_compatible(function() conv_token, "none")$get_provider()
+  }
   chat <- AcpChat$new(
     provider = compatible$get_provider(),
     model = compatible$get_model_object(),
     system_prompt = system_prompt,
-    echo = echo,
+    echo = if (identical(echo, "text")) "output" else echo,
     cwd = cwd,
-    permissions = permissions
+    permissions = permissions,
+    resume_context = resume_context,
+    detached_provider = detached_provider
   )
   chat$on_request_start(acp_check_chat_contents)
   attr(chat, "acpr_conversation_id") <- conv$id
@@ -180,7 +201,11 @@ acp_is_bridge_error <- function(error) {
   is.list(error) && isTRUE(error$type %in% c("acpr_error_unsupported", "acpr_error_agent"))
 }
 
-acp_translate_chat_error <- function(error) {
+acp_translate_chat_error <- function(error, chat) {
+  if (!is.null(error$acpr_failed_turn) && identical(chat$last_turn(), error$acpr_failed_turn)) {
+    turns <- chat$get_turns(include_system_prompt = TRUE)
+    chat$set_turns(utils::head(turns, -2L))
+  }
   if (inherits(error, "httr2_http")) {
     body <- tryCatch(httr2::resp_body_json(error$resp), error = function(cnd) NULL)
     bridge <- body$error
@@ -191,28 +216,52 @@ acp_translate_chat_error <- function(error) {
   stop(error)
 }
 
-acp_check_chat_completion <- function(chat) {
-  turn <- chat$last_turn()
-  if (inherits(turn, "ellmer::AssistantTurn") && acp_is_bridge_error(turn@json$error)) {
-    turns <- chat$get_turns(include_system_prompt = TRUE)
-    chat$set_turns(utils::head(turns, -2L))
-    bridge <- turn@json$error
-    acpr_abort("{bridge$message}", class = bridge$type)
+acp_check_chat_completion <- function(turn) {
+  bridge <- attr(turn, "json", exact = TRUE)$error
+  if (acp_is_bridge_error(bridge)) {
+    acpr_abort("{bridge$message}", class = bridge$type, acpr_failed_turn = turn)
   }
 }
 
-acp_chat_iterator <- function(iterator, chat, async = FALSE) {
-  force(iterator)
-  force(chat)
-  function(..., close = FALSE) {
-    result <- tryCatch(iterator(..., close = close), error = acp_translate_chat_error)
-    if (close) return(result)
-    check <- function(value) {
-      if (coro::is_exhausted(value)) acp_check_chat_completion(chat)
-      value
-    }
-    if (async) promises::then(result, check, acp_translate_chat_error) else check(result)
+acp_with_resume_owner <- function(context, owner, expr, async) {
+  if (is.null(context)) return(force(expr))
+  scope <- function(code) {
+    previous <- context$owner
+    on.exit(context$owner <- previous)
+    context$owner <- owner
+    force(code)
   }
+  if (!async) return(scope(expr))
+  wrap <- function(callback) function(...) scope(callback(...))
+  domain <- promises::new_promise_domain(wrapOnFulfilled = wrap, wrapOnRejected = wrap, wrapSync = scope)
+  promises::with_promise_domain(domain, expr)
+}
+
+acp_chat_stream <- function(iterator, request, async = FALSE) {
+  force(iterator)
+  force(request)
+  if (async) {
+    generator <- coro::async_generator(function() {
+      on.exit(iterator(close = TRUE))
+      repeat {
+        pending <- request(iterator(), async = TRUE)
+        if (coro::is_exhausted(pending)) break
+        value <- coro::await(pending)
+        if (coro::is_exhausted(value)) break
+        coro::yield(value)
+      }
+    })
+  } else {
+    generator <- coro::generator(function() {
+      on.exit(iterator(close = TRUE))
+      repeat {
+        value <- request(iterator())
+        if (coro::is_exhausted(value)) break
+        coro::yield(value)
+      }
+    })
+  }
+  generator()
 }
 
 # Keep ellmer's public chat interface, checking unsupported operations before
@@ -221,18 +270,31 @@ AcpChat <- R6::R6Class(
   "AcpChat",
   inherit = ellmer::Chat,
   public = list(
-    initialize = function(..., cwd, permissions) {
+    initialize = function(..., cwd, permissions, resume_context, detached_provider) {
       super$initialize(...)
       private$safety_profile <- list(cwd = cwd, permissions = permissions)
+      private$resume_context <- resume_context
+      private$detached_provider <- detached_provider
+      super$on_request_end(acp_check_chat_completion)
+    },
+    get_provider = function() {
+      private$detached_provider %||% super$get_provider()
+    },
+    on_request_end = function(callback) {
+      if (!is.function(callback) || !identical(names(formals(callback)), "turn")) {
+        acpr_abort("{.arg callback} must be a function with one argument named {.arg turn}.",
+                   class = "acpr_error_usage")
+      }
+      super$on_request_end(function(turn) {
+        acp_check_chat_completion(turn)
+        callback(turn)
+      })
     },
     chat = function(..., echo = NULL) {
-      result <- withVisible(tryCatch(super$chat(..., echo = echo), error = acp_translate_chat_error))
-      acp_check_chat_completion(self)
-      if (result$visible) result$value else invisible(result$value)
+      private$request(super$chat(..., echo = echo))
     },
     chat_async = function(..., tool_mode = c("concurrent", "sequential")) {
-      result <- tryCatch(super$chat_async(..., tool_mode = tool_mode), error = acp_translate_chat_error)
-      promises::catch(result, acp_translate_chat_error)
+      private$request(super$chat_async(..., tool_mode = tool_mode), async = TRUE)
     },
     register_tool = function(tool) {
       acpr_abort("ACP chats do not support R tools. Use a chat without registered tools.",
@@ -242,19 +304,32 @@ AcpChat <- R6::R6Class(
     chat_structured_async = acp_unsupported_structured,
     stream = function(..., type = NULL, stream = c("text", "content"), controller = NULL) {
       if (!is.null(type)) acp_unsupported_structured()
-      iterator <- tryCatch(super$stream(..., stream = stream, controller = controller),
-                           error = acp_translate_chat_error)
-      acp_chat_iterator(iterator, self)
+      iterator <- private$request(super$stream(..., stream = stream, controller = controller))
+      acp_chat_stream(iterator, private$request)
     },
     stream_async = function(..., type = NULL, tool_mode = c("concurrent", "sequential"),
                             stream = c("text", "content"), controller = NULL) {
       if (!is.null(type)) acp_unsupported_structured()
-      iterator <- tryCatch(super$stream_async(..., tool_mode = tool_mode, stream = stream, controller = controller),
-                           error = acp_translate_chat_error)
-      acp_chat_iterator(iterator, self, async = TRUE)
+      iterator <- private$request(super$stream_async(..., tool_mode = tool_mode, stream = stream, controller = controller))
+      acp_chat_stream(iterator, private$request, async = TRUE)
     }
   ),
-  private = list(safety_profile = NULL),
+  private = list(
+    safety_profile = NULL,
+    resume_context = NULL,
+    detached_provider = NULL,
+    request = function(expr, async = FALSE) {
+      translate <- function(error) acp_translate_chat_error(error, self)
+      owner <- !is.null(attr(self, "acpr_conversation_id", exact = TRUE))
+      result <- acp_with_resume_owner(
+        private$resume_context, owner, tryCatch(withVisible(expr), error = translate), async
+      )
+      if (async && promises::is.promise(result$value)) {
+        return(promises::catch(result$value, translate))
+      }
+      if (result$visible) result$value else invisible(result$value)
+    }
+  ),
   active = list(acp_safety_profile = function() private$safety_profile)
 )
 
@@ -267,7 +342,7 @@ print.AcpChat <- function(x, ...) {
 
 acp_check_chat_contents <- function(turns) {
   for (turn in turns) {
-    for (content in turn@contents) {
+    for (content in attr(turn, "contents", exact = TRUE)) {
       if (inherits(content, c("ellmer::ContentToolRequest", "ellmer::ContentToolResult"))) {
         acpr_abort("ACP chats cannot forward R tool calls or results.",
                    class = "acpr_error_unsupported")
