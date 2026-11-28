@@ -1,11 +1,23 @@
-await_chat_result <- function(promise) {
+await_chat_result <- function(promise, timeout = 10) {
+  settled <- FALSE
   result <- NULL
-  promises::then(promise, function(value) result <<- value, function(error) result <<- error)
-  deadline <- Sys.time() + 10
-  while (is.null(result) && Sys.time() < deadline) later::run_now(0.1)
+  settle <- function(value) {
+    result <<- value
+    settled <<- TRUE
+  }
+  promises::then(promise, settle, settle)
+  deadline <- Sys.time() + timeout
+  while (!settled && Sys.time() < deadline) later::run_now(0.1)
+  if (!settled) stop("Timed out waiting for the chat promise to settle.")
   if (inherits(result, "error")) stop(result)
   result
 }
+
+test_that("awaiting a chat promise requires settlement", {
+  pending <- promises::promise(function(resolve, reject) NULL)
+  expect_error(await_chat_result(pending, timeout = 0), "Timed out waiting")
+  expect_null(await_chat_result(promises::promise_resolve(NULL), timeout = 1))
+})
 
 read_adapter_events <- function(path) {
   lapply(readLines(path), jsonlite::fromJSON)
@@ -384,12 +396,12 @@ test_that("both stream generators can be advanced and closed", {
   expect_true(coro::is_exhausted(sync()))
 
   async <- chat$stream_async("close async")
-  expect_false(coro::is_exhausted(await_chat_result(async())))
+  expect_identical(await_chat_result(async()), "Considering prompt.")
   expect_true(coro::is_exhausted(async(close = TRUE)))
   expect_true(coro::is_exhausted(async()))
 })
 
-test_that("original async overlap warns without blocking the second call", {
+test_that("original async overlap warns and both calls complete", {
   skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
   on.exit(acp_bridge_stop(), add = TRUE)
   fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
@@ -399,12 +411,13 @@ test_that("original async overlap warns without blocking the second call", {
 
   first <- chat$chat_async("slow divergent turn")
   expect_warning(second <- chat$chat_async("overlap"), "Another async call is running on this chat")
-  expect_match(await_chat_result(second), "overlap$")
-  expect_no_warning(ellmer::parallel_chat_text(chat, list("detached"), on_error = "stop"))
   file.create(release)
+  expect_no_warning(ellmer::parallel_chat_text(chat, list("detached"), on_error = "stop"))
+  expect_match(await_chat_result(second), "overlap$")
   expect_match(await_chat_result(first), "slow divergent turn$")
   expect_error(await_chat_result(chat$chat_async("fail fork")), class = "acpr_error_agent")
-  expect_no_warning(await_chat_result(chat$chat_async("after settlement")))
+  expect_no_warning(reply <- await_chat_result(chat$chat_async("after settlement")))
+  expect_match(reply, "after settlement$")
 })
 
 test_that("async stream overlap clears when the stream closes", {
@@ -414,16 +427,18 @@ test_that("async stream overlap clears when the stream closes", {
   release <- file.path(withr::local_tempdir(), "complete-turn")
   chat <- chat_acp(I(c("node", fixture, "--complete-turn-on", release)), echo = "none")
   untouched <- chat$stream_async("not consumed")
-  expect_no_warning(await_chat_result(chat$chat_async("first")))
+  expect_no_warning(reply <- await_chat_result(chat$chat_async("first")))
+  expect_identical(reply, "Echo: first")
   untouched(close = TRUE)
 
   stream <- chat$stream_async("slow divergent turn")
-  expect_false(coro::is_exhausted(await_chat_result(stream())))
+  expect_identical(await_chat_result(stream()), "Considering prompt.")
   expect_warning(second <- chat$chat_async("overlap"), "Another async call is running on this chat")
   expect_match(await_chat_result(second), "overlap$")
   stream(close = TRUE)
   file.create(release)
-  expect_no_warning(await_chat_result(chat$chat_async("after cancellation")))
+  expect_no_warning(reply <- await_chat_result(chat$chat_async("after cancellation")))
+  expect_match(reply, "after cancellation$")
 })
 
 test_that("printing a chat and its clone shows the active project profile", {
