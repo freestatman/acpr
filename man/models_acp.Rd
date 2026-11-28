@@ -7,13 +7,18 @@
 models_acp(agent = "claude", cwd = ".", profile = NULL)
 }
 \arguments{
-\item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
-\code{"gemini"}).}
+\item{agent}{Agent name or command as in \code{\link[=chat_acp]{chat_acp()}}. On Windows, simple
+scalar commands supplied via \code{I("...")} are split on whitespace. Use
+explicit argv for paths or arguments containing spaces.}
 
 \item{cwd}{Optional working directory for inspection. Defaults to \code{"."}.}
 
 \item{profile}{Optional path to an isolated per-user credential profile
-directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}).}
+directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}) for a Codex subscription
+sign-in. The bridge blocks inherited authentication and routing overrides
+and rejects conflicting protected acpx grants. It rejects explicit Claude
+Code profiles because it cannot verify the effect of project and managed
+settings before launch.}
 }
 \value{
 A \code{data.frame} with columns \code{id} and \code{name}.

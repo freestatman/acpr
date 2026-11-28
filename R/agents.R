@@ -24,7 +24,6 @@ acp_agents <- function() {
     ),
     stringsAsFactors = FALSE
   )
-
   registry$installed <- vapply(
     seq_len(nrow(registry)),
     function(i) {
@@ -55,10 +54,17 @@ acp_normalize_agent <- function(agent) {
 acp_resolve_agent_command <- function(agent) {
   if (inherits(agent, "AsIs")) {
     cmd <- unclass(agent)
-    return(list(name = "custom", argv = as.character(cmd)))
+    if (!is.character(cmd) || !length(cmd) || anyNA(cmd) || !nzchar(cmd[[1L]])) {
+      acpr_abort("{.arg agent} requires a non-empty executable and non-missing arguments.",
+                 class = "acpr_error_usage")
+    }
+    return(list(name = "custom", argv = cmd))
+  }
+  norm <- acp_normalize_agent(agent)
+  if (!is.character(norm) || length(norm) != 1L || is.na(norm) || !nzchar(norm)) {
+    acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
   }
 
-  norm <- acp_normalize_agent(agent)
   if (identical(norm, "antigravity")) {
     agy_bin <- acp_which("agy")
     if (nzchar(agy_bin)) {
@@ -68,4 +74,35 @@ acp_resolve_agent_command <- function(agent) {
   }
 
   list(name = norm, argv = NULL)
+}
+
+acp_resolve_bridge_agent <- function(agent, profile = NULL) {
+  if (inherits(agent, "AsIs") && is.list(agent)) {
+    if (length(agent) != 1L || !is.character(agent[[1L]]) || length(agent[[1L]]) != 1L ||
+        is.na(agent[[1L]]) || !nzchar(agent[[1L]])) {
+      acpr_abort("Use {.code I(list(executable))} for one executable or {.code I(c(executable, args))} for argv.",
+                 class = "acpr_error_usage")
+    }
+    return(list(name = "custom", argv = list(unname(agent[[1L]]))))
+  }
+  if (!inherits(agent, "AsIs") && is.character(agent) && length(agent) == 1L && !is.na(agent)) {
+    canonical <- chartr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz",
+                        trimws(as.character(agent), whitespace = "[\\h\\v\uFEFF]"))
+    if (!nzchar(canonical)) {
+      acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
+    }
+    if (!is.null(profile) && canonical %in% c("codex", "claude")) agent <- canonical
+  }
+  resolved <- acp_resolve_agent_command(agent)
+  command <- unname(resolved$argv)
+  resolved$argv <- if (length(command) > 1L) as.list(command) else command
+  resolved
+}
+
+acp_bridge_profile_env <- function(agent, profile) {
+  if (!is.null(profile) && !agent %in% c("codex", "claude")) {
+    acpr_abort("An isolated {.arg profile} is supported for Codex and Claude Code subscription sign-ins.",
+               class = "acpr_error_unsupported")
+  }
+  acp_profile_env(agent, profile)
 }

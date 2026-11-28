@@ -16,7 +16,8 @@ chat_acp(
   resume = NULL,
   show_activity = FALSE,
   timeout = NULL,
-  echo = NULL
+  echo = NULL,
+  params = NULL
 )
 
 acp_chat_close(chat)
@@ -24,12 +25,15 @@ acp_chat_close(chat)
 \arguments{
 \item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
 \code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
-command (via \code{I("...")}) or character vector command argv (via
-\code{I(c("node", ...))}). \code{"agy"} is accepted as an alias for \code{"antigravity"}.}
+command (via \code{I("...")}, on Unix) or character vector command argv (via
+\code{I(c("node", ...))}). On Windows, use argv for custom chat commands.
+Use \code{I(list(executable))} for an executable path with no arguments.
+\code{"agy"} is accepted as an alias for \code{"antigravity"}.}
 
 \item{system_prompt}{Optional system prompt string.}
 
-\item{model}{Optional model identifier advertised by the agent.}
+\item{model}{Optional model identifier advertised by the agent. The stable
+label \code{"acpr/default"} lets the adapter choose its model.}
 
 \item{...}{Must be empty; reserved for future extensions.}
 
@@ -40,11 +44,16 @@ temporary directory scoped to this chat.}
 \code{"approve-reads"}, or \code{"approve-all"}.}
 
 \item{profile}{Optional path to an isolated per-user credential profile
-directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}). When \code{NULL}, uses the
-host user's default CLI login.}
+directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}) for a Codex subscription
+sign-in. The bridge blocks inherited authentication and routing overrides
+and rejects conflicting protected acpx grants. It rejects explicit Claude
+Code profiles because it cannot verify the effect of project and managed
+settings before launch.
+When \code{NULL}, uses the host user's default CLI login.}
 
 \item{resume}{Optional existing ACP session ID to resume on the agent side
-(\code{resumeSessionId}).}
+(\code{resumeSessionId}). The session is opened on the first turn and released
+locally when ACPR retires the handle.}
 
 \item{show_activity}{If \code{TRUE}, include short status lines for the agent's
 own tool calls in the assistant stream. Defaults to \code{FALSE}.}
@@ -53,6 +62,11 @@ own tool calls in the assistant stream. Defaults to \code{FALSE}.}
 
 \item{echo}{Passed to \code{\link[ellmer:chat_openai_compatible]{ellmer::chat_openai_compatible()}}. Defaults to \code{NULL}
 (uses \code{ellmer}'s default \code{"none"}/\code{"output"} behaviour).}
+
+\item{params}{Optional \code{\link[ellmer:params]{ellmer::params()}}. Set \code{reasoning_effort} when the
+agent advertises that configuration option. Other parameters raise
+\code{acpr_error_unsupported}. The bridge checks adapter support when sending
+a turn.}
 
 \item{chat}{An \code{ellmer::Chat} created by \code{chat_acp()}.}
 }
@@ -74,5 +88,16 @@ Because it returns a real \code{ellmer::Chat}, it works directly with
 By default, \code{chat_acp()} runs in \strong{plain chat} mode: an empty temporary
 working directory, client filesystem and terminal callbacks off, and
 \code{permissions = "deny-all"}. Opt in to project access explicitly with \code{cwd}
-and \code{permissions}.
+and \code{permissions}. Printing the chat shows the active directory and policy.
+
+Chat methods raise \code{acpr_error_unsupported} for R tools, imported tool
+history, native structured output, and image or document attachments.
+Direct chat and stream methods preserve classed bridge errors. In v0.1,
+ellmer's parallel and batch helpers report their own errors. Each
+concurrent request can start an adapter process. For schema-guided
+extraction from text, use \code{\link[=acp_structured]{acp_structured()}}.
+
+Clones and parallel requests replay the R-visible transcript in separate
+sessions, which are retired after each request. The original chat keeps
+its own native session.
 }

@@ -101,10 +101,11 @@ flowchart TD
 ### 5.2 Conversation mapping (stateless ellmer to stateful ACP)
 
 - ellmer resends the whole history on every request; ACP sessions keep history on the agent side.
-- Each `chat_acp()` call gets a unique conversation token. The token is both the bearer credential and the routing key.
+- Each `chat_acp()` call gets an original bearer and a separate bearer scoped to transcript replay for clones and parallel calls. Closing the conversation revokes both bearers.
 - The bridge stores a fingerprint (hash) of each turn it has seen per conversation.
   - If the incoming messages extend the known prefix, send only the new user message to the existing ACP session.
   - If they diverge (`set_turns()`, `$clone()`, edited history), open a fresh ACP session and seed it with a transcript of the prior turns, then send the new message.
+  - The original chat owns its native session, including a resumed session. Clones and parallel calls replay the R-visible transcript on separate handles, which are retired after each request in v0.1.
 - Idle conversations are closed after a TTL; `DELETE` on Shiny session end.
 
 ### 5.3 Feature mapping
@@ -122,8 +123,8 @@ flowchart TD
 | Images / PDFs | Classed error unless the agent advertises image content | Phase 3 |
 | `get_tokens()` | Filled when the adapter reports usage | |
 | `get_cost()` | `NA`: subscription, not metered | |
-| `parallel_chat()` | Works; warn above N concurrent agents (each is a process) | |
-| `batch_chat()` | Classed error | |
+| `parallel_chat()` | Supported. Each concurrent request can start an adapter process. Unsupported requests surface through ellmer's HTTP errors. | ACPR error classes and an automatic process-count warning after v0.1.0 |
+| `batch_chat()` | Ellmer rejects batch calls at its provider capability check. | ACPR classed error after v0.1.0 |
 
 ### 5.4 Tool bridge (Phase 4, needs a spike)
 
