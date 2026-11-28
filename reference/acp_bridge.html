@@ -72,6 +72,24 @@ and <code>conversations</code>.</p></li>
 <li><p><code>acp_bridge_stop()</code> stops the bridge if running and returns <code>TRUE</code> if it
 was stopped or <code>FALSE</code> if it was not running, invisibly.</p></li>
 </ul></div>
+    <div id="details">
+    <h2>Details</h2>
+    <p>At startup, the bridge uses the first existing <code>acpx</code> launcher selected by
+the <code>acpr.acpx_path</code> option, the <code>ACPR_ACPX</code> environment variable, the managed
+installation, or <code>PATH</code>, in that order. It loads the runtime from that same
+installation. The bridge accepts a direct <code>dist/cli.js</code> path, a Unix symlink
+to that file, or a recognized npm <code>.cmd</code> shim. npm shims can point to standard
+global, local, or managed installs, including npm aliases.</p>
+<p>The package manifest must name <code>acpx</code>, declare <code>bin.acpx</code> as <code>dist/cli.js</code>
+and export <code>./runtime</code> as <code>./dist/runtime.js</code>. The manifest and its <code>bin</code>
+and <code>exports</code> objects must have unique keys.</p>
+<p>CLI-only calls can still use custom wrappers. For bridge calls, point the
+override directly to the installation's <code>dist/cli.js</code> or clear both overrides
+to select the managed copy. If the bridge cannot locate or load the selected
+runtime, startup raises <code>acpr_error_not_installed</code> with repair guidance.
+Use <code><a href="acp_install.html">acp_install()</a></code> to create a managed copy. If its launcher remains but
+the runtime is broken, use <code><a href="acp_uninstall.html">acp_uninstall()</a></code> followed by <code><a href="acp_install.html">acp_install()</a></code>.</p>
+    </div>
 
   </div>
   <div class="col-md-3 hidden-xs hidden-sm" id="pkgdown-sidebar">
