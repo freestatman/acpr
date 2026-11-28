@@ -6,29 +6,138 @@ acp_random_token <- function(n_bytes = 24L) {
   paste(sprintf("%02x", as.integer(stats::runif(n_bytes, 0, 256))), collapse = "")
 }
 
-acp_acpx_runtime_path <- function(call = rlang::caller_env()) {
-  managed <- file.path(acp_managed_dir(), "node_modules", "acpx", "dist", "runtime.js")
-  if (file.exists(managed)) {
-    return(normalizePath(managed, mustWork = TRUE))
+acp_path_component_matches <- function(path, name) {
+  component <- basename(path)
+  if (component == name) {
+    return(TRUE)
+  }
+  lower <- function(x) chartr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz", x)
+  dir <- dirname(path)
+  lower(component) == name &&
+    file.exists(file.path(dir, name)) &&
+    sum(lower(list.files(dir)) == name) == 1L
+}
+
+acp_npm_cmd_target <- function(path) {
+  header <- c(
+    "@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b",
+    ":start", "SETLOCAL", "CALL :find_dp0", "",
+    'IF EXIST "%dp0%\\node.exe" (', '  SET "_prog=%dp0%\\node.exe"',
+    ") ELSE (", '  SET "_prog=node"'
+  )
+  path_ext <- "PATHEXT=%PATHEXT:;.JS;=;%"
+  dispatch <- "endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "
+  lines <- tryCatch(
+    readLines(path),
+    warning = function(w) NULL,
+    error = function(e) NULL
+  )
+  if (!length(lines)) {
+    return(NULL)
+  }
+  last <- length(lines)
+  if (identical(lines[-last], c(header, paste0("  SET ", path_ext), ")", ""))) {
+    prefix <- dispatch
+  } else if (identical(lines[-last], c(header, ")", ""))) {
+    prefix <- paste0(dispatch, "set ", path_ext, " & ")
+  } else {
+    return(NULL)
   }
 
-  bin <- acp_path(error = TRUE, call = call)
-  real_bin <- normalizePath(bin, mustWork = TRUE)
-  candidates <- c(
-    file.path(dirname(real_bin), "runtime.js"),
-    file.path(dirname(dirname(real_bin)), "acpx", "dist", "runtime.js"),
-    file.path(dirname(dirname(real_bin)), "dist", "runtime.js")
+  if (!startsWith(lines[[last]], prefix)) {
+    return(NULL)
+  }
+  command <- substring(lines[[last]], nchar(prefix) + 1L)
+  target <- sub('^"%_prog%"  "%dp0%\\\\([^"]+)" %\\*$', "\\1", command)
+  if (identical(target, command) || grepl("^[\\\\/]|[/:<>|?*%!^]", target)) {
+    return(NULL)
+  }
+
+  file.path(dirname(path.expand(path)), chartr("\\", "/", target))
+}
+
+acp_normalize_runtime_file <- function(path) {
+  if (!acp_is_valid_file(path)) {
+    return(NULL)
+  }
+  tryCatch(
+    normalizePath(path, winslash = "/", mustWork = TRUE),
+    error = function(e) NULL
   )
-  for (cand in candidates) {
-    if (file.exists(cand)) {
-      return(normalizePath(cand, mustWork = TRUE))
-    }
+}
+
+acp_runtime_for_launcher <- function(bin) {
+  cli <- if (grepl("[.][cC][mM][dD]$", bin)) acp_npm_cmd_target(bin) else bin
+  cli <- acp_normalize_runtime_file(cli)
+  if (is.null(cli)) {
+    return(NULL)
+  }
+  dist <- dirname(cli)
+  if (!acp_path_component_matches(cli, "cli.js") ||
+      !acp_path_component_matches(dist, "dist")) {
+    return(NULL)
+  }
+
+  package_dir <- dirname(dist)
+  manifest_path <- acp_normalize_runtime_file(file.path(package_dir, "package.json"))
+  if (is.null(manifest_path) || !identical(dirname(manifest_path), package_dir)) {
+    return(NULL)
+  }
+  manifest <- tryCatch(
+    jsonlite::read_json(manifest_path),
+    warning = function(w) NULL,
+    error = function(e) NULL
+  )
+  if (!is.list(manifest) || anyDuplicated(names(manifest)) ||
+      !identical(manifest[["name"]], "acpx")) {
+    return(NULL)
+  }
+  entries <- manifest[["bin"]]
+  exports <- manifest[["exports"]]
+  if (!is.list(entries) || anyDuplicated(names(entries)) ||
+      !is.list(exports) || anyDuplicated(names(exports))) {
+    return(NULL)
+  }
+  if (!identical(entries[["acpx"]], "dist/cli.js") ||
+      !identical(exports[["./runtime"]], "./dist/runtime.js")) {
+    return(NULL)
+  }
+
+  runtime <- acp_normalize_runtime_file(file.path(dist, "runtime.js"))
+  if (!is.null(runtime) && identical(dirname(runtime), dist)) {
+    runtime
+  }
+}
+
+acp_acpx_runtime_path <- function(call = rlang::caller_env(), bin = acp_path(error = TRUE, call = call)) {
+  runtime <- acp_runtime_for_launcher(bin)
+  if (!is.null(runtime)) {
+    return(runtime)
+  }
+
+  acp_abort_runtime(bin, call = call)
+}
+
+acp_abort_runtime <- function(bin, call, runtime = NULL, detail = "") {
+  managed <- acp_managed_bin()
+  managed_runtime <- if (nzchar(managed)) acp_runtime_for_launcher(managed)
+  managed_hint <- if (!nzchar(managed)) {
+    "Install the managed copy with {.fn acp_install}."
+  } else if (is.null(managed_runtime) || identical(runtime, managed_runtime)) {
+    "Recreate the managed copy with {.fn acp_uninstall} followed by {.fn acp_install}."
   }
 
   acpr_abort(
     c(
-      "Could not locate {.code acpx/dist/runtime.js} next to {.path {bin}}.",
-      i = "Run {.fn acp_install} to install the managed {.code acpx} package."
+      if (is.null(runtime)) {
+        "Could not locate {.code acpx/dist/runtime.js} for the launcher at {.path {bin}}."
+      } else {
+        "Could not load {.path {runtime}} for the launcher at {.path {bin}}."
+      },
+      if (nzchar(detail)) c(x = "{detail}"),
+      i = "Repair the selected installation or point the override directly to its {.file cli.js}.",
+      if (!is.null(managed_hint)) c(i = managed_hint),
+      i = "To select the managed copy, clear any {.code acpr.acpx_path} option and {.envvar ACPR_ACPX} environment variable."
     ),
     class = "acpr_error_not_installed",
     call = call
@@ -74,16 +183,22 @@ AcpBridge <- R6::R6Class(
 
       check_node_version(call = call)
       node <- acp_node_path()
-      runtime_js <- acp_acpx_runtime_path(call = call)
+      bin <- acp_path(error = TRUE, call = call)
+      runtime_js <- acp_acpx_runtime_path(call = call, bin = bin)
       script <- acp_bridge_script()
       token <- acp_random_token()
 
-      env <- c(
-        Sys.getenv(),
+      overrides <- c(
         ACPR_ACPX_RUNTIME = runtime_js,
         ACPR_BRIDGE_TOKEN = token,
         ACPR_BRIDGE_PORT = "0"
       )
+      env <- Sys.getenv()
+      env_names <- names(env)
+      if (.Platform$OS.type == "windows") {
+        env_names <- toupper(env_names)
+      }
+      env <- c(env[!env_names %in% names(overrides)], overrides)
 
       proc <- processx::process$new(
         command = node,
@@ -95,30 +210,39 @@ AcpBridge <- R6::R6Class(
       )
 
       handshake <- NULL
+      errors <- character()
       deadline <- proc.time()[["elapsed"]] + 10
-      while (proc.time()[["elapsed"]] < deadline) {
-        lines <- proc$read_output_lines()
-        if (length(lines) > 0L) {
-          for (ln in lines) {
+      repeat {
+        remaining <- deadline - proc.time()[["elapsed"]]
+        if (remaining <= 0) break
+        io <- proc$poll_io(as.integer(ceiling(remaining * 1000)))
+        if (io[["error"]] == "ready") {
+          errors <- c(errors, proc$read_error_lines())
+        }
+        if (io[["output"]] == "ready") {
+          for (ln in proc$read_output_lines()) {
             parsed <- tryCatch(jsonlite::fromJSON(ln), error = function(e) NULL)
-            if (is.list(parsed) && !is.null(parsed$port)) {
+            if (is.list(parsed) && (!is.null(parsed$port) || is.character(parsed$runtimeLoadError))) {
               handshake <- parsed
               break
             }
           }
           if (!is.null(handshake)) break
         }
-        if (!proc$is_alive()) break
-        Sys.sleep(0.05)
+        if (!proc$is_incomplete_output() && !proc$is_incomplete_error()) break
       }
 
+      if (is.character(handshake$runtimeLoadError)) {
+        try(proc$kill(), silent = TRUE)
+        acp_abort_runtime(bin, call = call, runtime = runtime_js, detail = handshake$runtimeLoadError)
+      }
       if (is.null(handshake)) {
-        err_out <- paste(proc$read_all_error_lines(), collapse = "\n")
+        err_out <- trimws(paste(errors, collapse = "\n"))
         try(proc$kill(), silent = TRUE)
         acpr_abort(
           c(
             "Failed to start the local {.pkg acpr} Node bridge.",
-            if (nzchar(trimws(err_out))) c(x = "{trimws(err_out)}"),
+            if (nzchar(err_out)) c(x = "{err_out}"),
             i = "Run {.fn acp_sitrep} to verify Node.js and {.code acpx}."
           ),
           class = "acpr_error_agent",
@@ -265,6 +389,25 @@ acp_bridge_request <- function(method, path, body = NULL, query = NULL, call = r
 #' `ellmer::Chat` objects to `acpx/runtime`. The bridge starts lazily on the
 #' first [chat_acp()] or [models_acp()] call and stops automatically when R
 #' exits or the package unloads.
+#'
+#' @details
+#' At startup, the bridge uses the first existing `acpx` launcher selected by
+#' the `acpr.acpx_path` option, the `ACPR_ACPX` environment variable, the managed
+#' installation, or `PATH`, in that order. It loads the runtime from that same
+#' installation. The bridge accepts a direct `dist/cli.js` path, a Unix symlink
+#' to that file, or a recognized npm `.cmd` shim. npm shims can point to standard
+#' global, local, or managed installs, including npm aliases.
+#'
+#' The package manifest must name `acpx`, declare `bin.acpx` as `dist/cli.js`
+#' and export `./runtime` as `./dist/runtime.js`. The manifest and its `bin`
+#' and `exports` objects must have unique keys.
+#'
+#' CLI-only calls can still use custom wrappers. For bridge calls, point the
+#' override directly to the installation's `dist/cli.js` or clear both overrides
+#' to select the managed copy. If the bridge cannot locate or load the selected
+#' runtime, startup raises `acpr_error_not_installed` with repair guidance.
+#' Use [acp_install()] to create a managed copy. If its launcher remains but
+#' the runtime is broken, use [acp_uninstall()] followed by [acp_install()].
 #'
 #' @return
 #' - `acp_bridge_status()` returns a list with `running`, `pid`, `port`, `url`,

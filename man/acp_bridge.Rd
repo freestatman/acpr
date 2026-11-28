@@ -24,3 +24,22 @@ was stopped or \code{FALSE} if it was not running, invisibly.
 first \code{\link[=chat_acp]{chat_acp()}} or \code{\link[=models_acp]{models_acp()}} call and stops automatically when R
 exits or the package unloads.
 }
+\details{
+At startup, the bridge uses the first existing \code{acpx} launcher selected by
+the \code{acpr.acpx_path} option, the \code{ACPR_ACPX} environment variable, the managed
+installation, or \code{PATH}, in that order. It loads the runtime from that same
+installation. The bridge accepts a direct \code{dist/cli.js} path, a Unix symlink
+to that file, or a recognized npm \code{.cmd} shim. npm shims can point to standard
+global, local, or managed installs, including npm aliases.
+
+The package manifest must name \code{acpx}, declare \code{bin.acpx} as \code{dist/cli.js}
+and export \code{./runtime} as \code{./dist/runtime.js}. The manifest and its \code{bin}
+and \code{exports} objects must have unique keys.
+
+CLI-only calls can still use custom wrappers. For bridge calls, point the
+override directly to the installation's \code{dist/cli.js} or clear both overrides
+to select the managed copy. If the bridge cannot locate or load the selected
+runtime, startup raises \code{acpr_error_not_installed} with repair guidance.
+Use \code{\link[=acp_install]{acp_install()}} to create a managed copy. If its launcher remains but
+the runtime is broken, use \code{\link[=acp_uninstall]{acp_uninstall()}} followed by \code{\link[=acp_install]{acp_install()}}.
+}

@@ -147,11 +147,10 @@ Fallback if this proves fragile: serve the tools from a separate R process with 
 
 ### 5.6 Lifecycle and environment
 
-- acpx resolution order: `options(acpr.acpx_path)`, then `ACPR_ACPX`, then the acpr-managed install in `tools::R_user_dir("acpr", "data")`, then `acpx` on `PATH`.
+- See `?acp_bridge` for acpx launcher selection and runtime recovery.
 - `acp_install()` installs the pinned, tested acpx version into the acpr data dir with npm, and asks first when interactive. A global install outside the supported range triggers a warning.
 - The bridge starts with `processx::process$new(supervise = TRUE)`, prints `{port}` on stdout as a handshake, and is killed on R exit and on package unload.
 - Deployed-environment detection (Connect, shinyapps.io, `SHINY_PORT` with no interactive session): one-time warning that points to the terms section. Not a hard block (open question Q3).
-- OS: macOS, Linux, Windows all in CI with the fake agent.
 
 ## 6. Public API sketch (v0.1)
 
@@ -222,7 +221,7 @@ Sources: the [posit-dev/skills](https://github.com/posit-dev/skills) repo (`r-li
 | Messages | `expect_snapshot()` for every user-facing error and sitrep output | CI |
 | Live agents | `ACPR_LIVE_AGENTS=claude,codex,...` runs a short scenario per tier-1 agent against real subscriptions | Maintainer machine only, before each release |
 
-GitHub Actions: `r-lib/actions` check-standard (macOS, Windows, Ubuntu; R release, devel, oldrel-1), pkgdown to GitHub Pages, test coverage.
+The target package-check platforms are macOS, Linux, and Windows. The [R CMD check workflow](.github/workflows/R-CMD-check.yaml) defines the active matrix. Separate workflows publish pkgdown to GitHub Pages and measure test coverage.
 
 ## 9. Repository layout
 
