@@ -142,6 +142,7 @@ function agentEnvironmentOptions(agent, agentEnv) {
 
   const blocked = [
     "CODEX_HOME",
+    "CODEX_PATH",
     "CODEX_SQLITE_HOME",
     "CODEX_CONFIG",
     "DEFAULT_AUTH_REQUEST",

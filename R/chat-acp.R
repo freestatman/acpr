@@ -252,12 +252,16 @@ acp_with_chat_request <- function(context, request, expr, async) {
   promises::with_promise_domain(domain, expr)
 }
 
-acp_chat_stream <- function(iterator, request, async = FALSE) {
+acp_chat_stream <- function(iterator, request, begin_async = NULL) {
   force(iterator)
   force(request)
-  if (async) {
+  if (!is.null(begin_async)) {
     generator <- coro::async_generator(function() {
-      on.exit(iterator(close = TRUE))
+      release <- begin_async()
+      on.exit({
+        release()
+        iterator(close = TRUE)
+      })
       repeat {
         pending <- request(iterator(), async = TRUE)
         if (coro::is_exhausted(pending)) break
@@ -308,7 +312,12 @@ AcpChat <- R6::R6Class(
       private$request(super$chat(..., echo = echo))
     },
     chat_async = function(..., tool_mode = c("concurrent", "sequential")) {
-      private$request(super$chat_async(..., tool_mode = tool_mode), async = TRUE)
+      release <- private$begin_async()
+      on.exit(release())
+      pending <- private$request(super$chat_async(..., tool_mode = tool_mode), async = TRUE)
+      result <- promises::finally(pending, release)
+      on.exit(NULL)
+      result
     },
     register_tool = function(tool) {
       acpr_abort("ACP chats do not support R tools. Use a chat without registered tools.",
@@ -325,13 +334,31 @@ AcpChat <- R6::R6Class(
                             stream = c("text", "content"), controller = NULL) {
       if (!is.null(type)) acp_unsupported_structured()
       iterator <- private$request(super$stream_async(..., tool_mode = tool_mode, stream = stream, controller = controller))
-      acp_chat_stream(iterator, private$request, async = TRUE)
+      acp_chat_stream(iterator, private$request, begin_async = private$begin_async)
     }
   ),
   private = list(
     safety_profile = NULL,
     request_context = NULL,
     detached_provider = NULL,
+    active_async = 0L,
+    begin_async = function() {
+      if (is.null(attr(self, "acpr_conversation_id", exact = TRUE))) {
+        return(function() invisible(NULL))
+      }
+      if (private$active_async > 0L) {
+        cli::cli_warn(paste(
+          "Another async call is running on this chat.",
+          "This call may lose native session context.",
+          "Wait for the first call to finish before sending another."
+        ))
+      }
+      private$active_async <- private$active_async + 1L
+      function() {
+        private$active_async <- private$active_async - 1L
+        invisible(NULL)
+      }
+    },
     request = function(expr, async = FALSE) {
       pending <- NULL
       prepare <- function(turns) {

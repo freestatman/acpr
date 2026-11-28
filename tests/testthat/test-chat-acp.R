@@ -127,6 +127,7 @@ test_that("chat and discovery isolate profile authentication and routing", {
   events <- file.path(profile, "adapter-events")
   withr::local_envvar(c(
     CODEX_HOME = file.path(profile, "synthetic-host-home"),
+    CODEX_PATH = file.path(profile, "synthetic-launcher"),
     CODEX_SQLITE_HOME = file.path(profile, "synthetic-host-state"),
     CODEX_CONFIG = "{}",
     DEFAULT_AUTH_REQUEST = "{}",
@@ -141,10 +142,12 @@ test_that("chat and discovery isolate profile authentication and routing", {
     ACPX_AUTH_CODEX_HOME = "",
     ACPX_AUTH_CODEX_API_KEY = " \t ",
     ACPX_AUTH_CODEX_REFRESH_TOKEN_URL_OVERRIDE = NA,
-    ACPX_AUTH_CODEX_SQLITE_HOME = NA
+    ACPX_AUTH_CODEX_SQLITE_HOME = NA,
+    ACPX_AUTH_CODEX_PATH = NA
   ))
   local_mocked_bindings(acp_resolve_bridge_agent = function(agent, ...) {
-    profile_args <- c("CODEX_HOME", profile, "CODEX_SQLITE_HOME", "CODEX_CONFIG", "DEFAULT_AUTH_REQUEST", "MODEL_PROVIDER",
+    profile_args <- c("CODEX_HOME", profile, "CODEX_PATH", "CODEX_SQLITE_HOME",
+                      "CODEX_CONFIG", "DEFAULT_AUTH_REQUEST", "MODEL_PROVIDER",
                       "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
                       "CODEX_REVOKE_TOKEN_URL_OVERRIDE", "CODEX_APP_SERVER_LOGIN_CLIENT_ID",
                       "OPENAI_API_KEY", "OPENAI_BASE_URL")
@@ -171,6 +174,15 @@ test_that("chat and discovery isolate profile authentication and routing", {
   withr::local_envvar(c(
     ACPX_AUTH_CODEX_REFRESH_TOKEN_URL_OVERRIDE = NA,
     ACPX_AUTH_CODEX_SQLITE_HOME = file.path(profile, "synthetic-protected-state")
+  ))
+  expect_error(chat_acp("codex", profile = profile, resume = "borrowed-session"), class = "acpr_error_unsupported")
+  expect_error(models_acp("codex", profile = profile), class = "acpr_error_unsupported")
+  expect_equal(acp_bridge_status()$conversations, 0)
+
+  acp_bridge_stop()
+  withr::local_envvar(c(
+    ACPX_AUTH_CODEX_SQLITE_HOME = NA,
+    ACPX_AUTH_CODEX_PATH = file.path(profile, "synthetic-protected-launcher")
   ))
   expect_error(chat_acp("codex", profile = profile, resume = "borrowed-session"), class = "acpr_error_unsupported")
   expect_error(models_acp("codex", profile = profile), class = "acpr_error_unsupported")
@@ -375,6 +387,43 @@ test_that("both stream generators can be advanced and closed", {
   expect_false(coro::is_exhausted(await_chat_result(async())))
   expect_true(coro::is_exhausted(async(close = TRUE)))
   expect_true(coro::is_exhausted(async()))
+})
+
+test_that("original async overlap warns without blocking the second call", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  on.exit(acp_bridge_stop(), add = TRUE)
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  release <- file.path(withr::local_tempdir(), "complete-turn")
+  chat <- chat_acp(I(c("node", fixture, "--complete-turn-on", release)), echo = "none")
+  chat$chat("first")
+
+  first <- chat$chat_async("slow divergent turn")
+  expect_warning(second <- chat$chat_async("overlap"), "Another async call is running on this chat")
+  expect_match(await_chat_result(second), "overlap$")
+  expect_no_warning(ellmer::parallel_chat_text(chat, list("detached"), on_error = "stop"))
+  file.create(release)
+  expect_match(await_chat_result(first), "slow divergent turn$")
+  expect_error(await_chat_result(chat$chat_async("fail fork")), class = "acpr_error_agent")
+  expect_no_warning(await_chat_result(chat$chat_async("after settlement")))
+})
+
+test_that("async stream overlap clears when the stream closes", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  on.exit(acp_bridge_stop(), add = TRUE)
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"))
+  release <- file.path(withr::local_tempdir(), "complete-turn")
+  chat <- chat_acp(I(c("node", fixture, "--complete-turn-on", release)), echo = "none")
+  untouched <- chat$stream_async("not consumed")
+  expect_no_warning(await_chat_result(chat$chat_async("first")))
+  untouched(close = TRUE)
+
+  stream <- chat$stream_async("slow divergent turn")
+  expect_false(coro::is_exhausted(await_chat_result(stream())))
+  expect_warning(second <- chat$chat_async("overlap"), "Another async call is running on this chat")
+  expect_match(await_chat_result(second), "overlap$")
+  stream(close = TRUE)
+  file.create(release)
+  expect_no_warning(await_chat_result(chat$chat_async("after cancellation")))
 })
 
 test_that("printing a chat and its clone shows the active project profile", {
