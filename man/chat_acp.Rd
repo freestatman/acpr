@@ -65,7 +65,8 @@ Returns an ordinary \code{ellmer::Chat} object connected to any ACP-compatible
 subscription agent supported by \code{acpx} (such as Antigravity via \code{agy},
 Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, or Pi).
 Supports text chat, streaming, and \code{shinychat}. Use \code{\link[=acp_structured]{acp_structured()}}
-for structured output.
+for structured output. Send text only. Non-text content such as images
+may be omitted from the prompt.
 }
 \details{
 Agents supporting ACP-provided stdio MCP servers can use R functions

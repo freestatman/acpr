@@ -1,7 +1,7 @@
 # Minimal acpr + shinychat app.
 #
 # Uses your local CLI login for one agent. Pick the agent with the
-# ACPR_AGENT environment variable (default: the first installed agent).
+# ACPR_AGENT environment variable (default: the first installed Tier 1 agent, or Claude).
 #
 #   shiny::runApp(system.file("examples/chat", package = "acpr"))
 
@@ -22,7 +22,7 @@ ui <- bslib::page_fillable(
 )
 
 server <- function(input, output, session) {
-  # Plain chat: empty temp directory, every tool request denied.
+  # Plain chat: empty temp directory, ACP permission requests denied.
   # The bridge conversation is closed automatically when the session ends.
   chat_server("chat", chat_acp(agent, system_prompt = "Be concise."))
 }

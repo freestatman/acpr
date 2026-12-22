@@ -14,10 +14,10 @@ An agent bug belongs upstream; `acpr` only carries a workaround when documented 
 
 ## `ellmer` is the interface
 
-`chat_acp()` returns a real `ellmer::Chat`, so `shinychat`, `querychat`, `btw`, and user code work without changes.
+`chat_acp()` returns a real `ellmer::Chat`, which supports text conversations and streaming in `shinychat`. Compatibility with other clients depends on the features they use.
 `acpr` adds no parallel chat object, chat UI, or prompt API that duplicates `ellmer` or `shinychat`.
 `acpr` uses only `ellmer`'s exported API and never reaches into its internals.
-An `ellmer` feature that an agent cannot honour fails with a classed error that names the feature, never a silent no-op.
+Our goal is to report unsupported features with a classed error. In 0.1.0, use text inputs only. The bridge can omit non-text content.
 When `ellmer` offers a first-class extension point for non-HTTP providers, `acpr` moves to it and retires its local bridge.
 
 ## Plain chat unless told otherwise
@@ -56,7 +56,7 @@ We state this openly so users and contributors can apply appropriate scrutiny, a
 
 `acpr` is not an ACP client implementation, not an agent orchestration framework, and not a Shiny UI kit.
 It does not replace `ellmer` providers that use metered API keys, and it does not wrap `acpx` flows, compare, or multi-agent runs.
-Tools registered with `ellmer` run in the user's R session, never inside the agent's process; until that path exists, registering a tool errors cleanly.
+Agents that accept ACP-provided stdio MCP servers can call registered `ellmer` tools one at a time in the user's R session.
 
 A change aligns when it makes a subscription-backed `ellmer::Chat` work more like any other `ellmer` chat, keeps the plain-chat default intact, or removes R-side code by relying on `acpx` or `ellmer`.
 A change should be resisted when it reimplements something `acpx` already does, depends on `ellmer` internals, widens agent powers without an explicit opt-in, adds UI that belongs in `shinychat`, or tries to turn personal subscriptions into a multi-user hosting layer.

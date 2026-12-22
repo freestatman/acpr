@@ -1,9 +1,9 @@
 #' List supported ACP agents
 #'
 #' Returns a data frame of agents known to `acpr`, their support tier (`1` for
-#' first-class documented and tested agents, `2` for best-effort agents
+#' first-class agents, `2` for best-effort agents
 #' supported through `acpx`), the CLI command checked on `PATH`, and whether
-#' that CLI is currently installed locally.
+#' that CLI was found. This check does not verify login or MCP support.
 #'
 #' @return A `data.frame` with columns `name`, `tier`, `command`, and
 #'   `installed`.

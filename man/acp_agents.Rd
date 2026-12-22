@@ -12,9 +12,9 @@ A \code{data.frame} with columns \code{name}, \code{tier}, \code{command}, and
 }
 \description{
 Returns a data frame of agents known to \code{acpr}, their support tier (\code{1} for
-first-class documented and tested agents, \code{2} for best-effort agents
+first-class agents, \code{2} for best-effort agents
 supported through \code{acpx}), the CLI command checked on \code{PATH}, and whether
-that CLI is currently installed locally.
+that CLI was found. This check does not verify login or MCP support.
 }
 \examples{
 acp_agents()

@@ -1,6 +1,7 @@
 # acpr - full plan
 
-Status: draft for alignment, 2026-11-25.
+Release reference for 0.1.0. The original brief and phased roadmap describe goals. Sections 5, 6 and 8 describe current behavior, exports and test coverage.
+
 Companion documents: [VISION.md](VISION.md) (acceptance policy), [README.md](README.md) (user-facing pitch).
 
 ## 0. Original brief (verbatim)
@@ -14,8 +15,7 @@ Companion documents: [VISION.md](VISION.md) (acceptance policy), [README.md](REA
 ## 1. Problem and goal
 
 Many R users already pay for an AI subscription (Claude Pro/Max, ChatGPT Plus/Pro through Codex, Gemini, GitHub Copilot, and others).
-ellmer, shinychat, querychat and btw only talk to metered HTTP APIs, so using them means buying a separate API key and paying per token.
-Those subscriptions are reachable from vendor CLIs, and [acpx](https://acpx.sh/) gives one structured, headless interface to about 30 of those CLIs over the Agent Client Protocol (ACP).
+Developers with a locally authenticated CLI may want to use that subscription in an R chat without configuring a separate metered API key.
 
 **Goal:** an R user runs `chat <- acpr::chat_acp("claude")` and gets a real `ellmer::Chat`, backed by their own subscription, that works unchanged in the console, in shinychat, and anywhere else ellmer works.
 
@@ -27,14 +27,14 @@ Those subscriptions are reachable from vendor CLIs, and [acpx](https://acpx.sh/)
 | D2 | Deployment scope | Local and personal first. Deployed multi-user apps are a non-goal for v1. |
 | D3 | ellmer integration | `chat_acp()` returns a real `ellmer::Chat` through a local Node bridge shipped in the package. In parallel, propose an extension point to ellmer upstream. |
 | D4 | Default behaviour | Plain chat: temp working dir, client fs/terminal capabilities off, `deny-all`. Agent powers are opt-in. |
-| D5 | Tier-1 agents | Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, Pi. Others (Cursor, etc.) best-effort. |
-| D6 | Distribution | GitHub only (no CRAN / r-universe plan). |
+| D5 | Tier-1 agents | Antigravity, Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, Pi. Others (Cursor, etc.) best-effort. |
+| D6 | Distribution | GitHub installation documented in README. |
 
 ## 3. Facts the design rests on
 
 ### 3.1 acpx
 
-- Headless ACP client, `npm install -g acpx`, Node >= 22.13, pre-1.0 (0.22.0 today; interfaces "evolving").
+- Headless ACP client, `npm install -g acpx`, Node >= 22.13, pre-1.0 (0.22.0 pinned; interfaces "evolving").
 - One command shape for every agent: `acpx [global] <agent> [prompt|exec|sessions|status|cancel|set|set-mode]`.
 - Persistent, cwd-scoped, optionally named sessions under `~/.acpx/`; `exec` is stateless; a queue owner keeps the adapter warm for a TTL (default 300 s).
 - Output: `text` (unstable), `json` (raw ACP JSON-RPC NDJSON, no envelope, documented as stable shape), `--json-strict`, `quiet`.
@@ -47,15 +47,7 @@ Those subscriptions are reachable from vendor CLIs, and [acpx](https://acpx.sh/)
 
 ### 3.2 ellmer / shinychat
 
-- `ellmer::Chat` is R6. Every provider goes through `chat_perform()`, which always builds an httr2 request (`chat_request()`), then `req_perform()` or SSE streaming.
-  `chat_perform()` is a plain internal function, not an S7 generic, so a non-HTTP provider cannot plug in through public API today (related upstream discussion: tidyverse/ellmer#1173).
-- `shinychat::chat_server()` calls `check_ellmer_chat()`, which requires `inherits(client, "Chat")`.
-- `ellmer::chat_openai_compatible(base_url, credentials, model, api_headers, preserve_thinking, ...)` is exported and gives a fully featured Chat (sync, streaming, async, tools, structured output) against any OpenAI Chat Completions endpoint.
-
-### 3.3 Consequence
-
-The only way to return a genuine `Chat` without touching ellmer internals is to put an HTTP endpoint in front of acpx.
-Node is already required by acpx, and R's httpuv cannot stream SSE bodies, so the bridge is a small Node program shipped in `inst/bridge/`.
+The bridge uses the exported `ellmer::chat_openai_compatible()` constructor to return an R6 Chat. The local HTTP interface supports text responses and streaming. Available features depend on the bridge and agent. `shinychat::chat_server()` consumes this Chat directly.
 
 ### 3.4 Prior art
 
@@ -71,10 +63,10 @@ Node is already required by acpx, and R's httpuv cannot stream SSE bodies, so th
 |---|---|---|
 | U1 | "Ask Claude a question from the R console without an API key." | `chat_acp("claude")$chat(...)` |
 | U2 | "Prototype a shinychat app on my machine using my ChatGPT plan." | `shinychat::chat_server("chat", chat_acp("codex"))` |
-| U3 | "Use querychat / btw with my subscription." | pass `chat_acp()` as the client |
+| U3 | "Use querychat / btw with my subscription." | Compatibility goal, unverified |
 | U4 | "Let the agent read my project to answer questions about it." | `chat_acp("claude", cwd = ".", permissions = "approve-reads")` |
 | U5 | "Script a one-shot agent run and get the text back." | `acp_exec("summarise this repo", agent = "codex")` |
-| U6 | "Is everything installed and logged in?" | `acp_sitrep()` |
+| U6 | "Which CLIs are installed?" | `acp_sitrep()` |
 | U7 | "Expose my R functions as tools the agent can call." | `chat$register_tool(ellmer::tool(...))` |
 
 ## 5. Architecture
@@ -86,17 +78,17 @@ flowchart TD
   B -->|"acpx/runtime (pinned)"| X["acpx"]
   X --> A["ACP adapter: claude-agent-acp, codex-acp, gemini --acp, copilot, opencode, qwen, pi"]
   A --> V["Vendor CLI + user's subscription"]
-  L["acp_* functions (setup, sessions, exec)"] -->|"processx, --format json"| X
+  L["acp_* functions (setup, diagnostics, exec)"] -->|"processx, --format json"| X
 ```
 
 ### 5.1 Components
 
 1. **R core (`R/acpx-*.R`)**: find, install and check acpx and Node; call the acpx CLI with processx; parse NDJSON into typed R events; map exit codes to classed conditions.
 2. **Bridge (`inst/bridge/acpr-bridge.mjs`)**: one long-lived Node process per R session, started lazily, bound to `127.0.0.1` on a random port, authenticated by a random token.
-   Implements a subset of the OpenAI API: `POST /v1/chat/completions` (stream and non-stream), `GET /v1/models`, `GET /health`, `DELETE /v1/conversations/{id}`.
+   Exposes OpenAI-compatible chat completions and model discovery. Local routes handle health checks, conversation creation and deletion, and MCP tool requests.
    Translates ACP `session/update` events into Chat Completions deltas.
 3. **ellmer adapter (`R/chat-acp.R`)**: `chat_acp()` registers a conversation with the bridge and returns `ellmer::chat_openai_compatible(base_url = <bridge>, credentials = <per-conversation token>, model = <agent/model>)`, plus validation of unsupported arguments.
-4. **Shiny helpers (thin, `R/shiny.R`)**: session-end cleanup and deployed-environment detection. acpr ships no UI; shinychat owns UI.
+4. **Shiny helpers (thin, `R/shiny.R`)**: session-end cleanup and deployed-environment detection. The example apps use shinychat for chat UI.
 
 ### 5.2 Conversation mapping (stateless ellmer to stateful ACP)
 
@@ -105,7 +97,7 @@ flowchart TD
 - The bridge stores a fingerprint (hash) of each turn it has seen per conversation.
   - If the incoming messages extend the known prefix, send only the new user message to the existing ACP session.
   - If they diverge (`set_turns()`, `$clone()`, edited history), open a fresh ACP session and seed it with a transcript of the prior turns, then send the new message.
-- Idle conversations are closed after a TTL; `DELETE` on Shiny session end.
+- Close a conversation with `acp_chat_close()`. Shiny session end and garbage collection also trigger cleanup. Changing the system prompt or advertised tools starts a new agent session on the next turn.
 
 ### 5.3 Feature mapping
 
@@ -114,16 +106,14 @@ flowchart TD
 | `$chat()`, `$stream()`, `$chat_async()`, `$stream_async()` | Supported | |
 | `system_prompt` | Claude: native `systemPrompt`; others: prepended to the first prompt of a session | |
 | `model`, `$set_model()`, `models_acp()` | Through acpx model selection; list from the adapter's advertised catalog | |
-| `params` (temperature, etc.) | Classed error: not supported by ACP agents. `reasoning_effort` maps to `--config-option` where advertised | |
+| Sampling parameters | No public mapping for temperature or reasoning effort | |
 | Thinking | ACP `agent_thought_chunk` becomes `ContentThinking` (spike: `preserve_thinking`) | |
 | Agent's own tool activity (reads, edits, shell) | Shown as short status lines in the stream when `show_activity = TRUE`; hidden by default | Richer shinychat display |
-| `register_tool()` / ellmer tools | Supported for agents accepting ACP-provided stdio MCP servers | One call at a time |
-| `chat_structured()` | Classed error | Phase 4: schema-in-prompt + validation + retry |
-| Images / PDFs | Classed error unless the agent advertises image content | Phase 3 |
-| `get_tokens()` | Filled when the adapter reports usage | |
-| `get_cost()` | `NA`: subscription, not metered | |
-| `parallel_chat()` | Works; warn above N concurrent agents (each is a process) | |
-| `batch_chat()` | Classed error | |
+| `register_tool()` / ellmer tools | Supported for agents accepting ACP-provided stdio MCP servers, one call at a time | |
+| `chat_structured()` | Bridge rejects native structured requests. Use `acp_structured()` for prompting, validation and retries. | |
+| Images / PDFs | Text only. Attachments can be omitted. | Phase 3 |
+| Usage and cost | The bridge does not supply token usage or pricing. | |
+| Parallel and batch workflows | Unverified. Only one active turn per conversation. | |
 
 ### 5.4 Tool bridge (0.1.0)
 
@@ -141,67 +131,39 @@ Registered functions run with the permissions of the R process, even under ACP `
 | Full agent | `cwd = ".", permissions = "approve-all"` | given | on | `approve-all` |
 
 - Permission names reuse acpx vocabulary exactly (`deny-all`, `approve-reads`, `approve-all`); acpr invents no synonyms.
-- Printing a chat shows its profile. Non-default profiles emit a one-time `cli_inform()`.
+- Passing a workspace or granting extra permissions prints a startup message.
+
 - Docs say plainly that these are policies, not a sandbox (acpx and adapter docs say the same).
 - Interactive approval inside Shiny (bridge forwards `onPermissionRequest` to an R callback) is a later, opt-in feature.
 
 ### 5.6 Lifecycle and environment
 
 - See `?acp_bridge` for acpx launcher selection and runtime recovery.
-- `acp_install()` installs the pinned, tested acpx version into the acpr data dir with npm, and asks first when interactive. A global install outside the supported range triggers a warning.
-- The bridge starts with `processx::process$new(supervise = TRUE)`, prints `{port}` on stdout as a handshake, and is killed on R exit and on package unload.
-- Deployed-environment detection (Connect, shinyapps.io, `SHINY_PORT` with no interactive session): one-time warning that points to the terms section. Not a hard block (open question Q3).
+- `acp_install()` uses npm to install the requested version in the user data directory. `acp_sitrep()` reports version mismatches and CLI availability.
+- The bridge starts under processx supervision. Package unload stops the bridge.
+- `chat_acp()` warns once per R session when it detects a deployed environment.
 
-## 6. Public API sketch (v0.1)
+## 6. Public API for 0.1.0
 
-Naming follows the tidyverse design guide: `acp_` prefix for acpx operations, `chat_acp()` / `models_acp()` to match ellmer's `chat_*()` / `models_*()` families.
+See [NAMESPACE](NAMESPACE) for the exports and the [package help files](man/) for signatures and examples.
 
-```r
-# Setup and diagnostics
-acp_install(version = acp_supported_version(), force = FALSE)
-acp_sitrep()                      # Node, acpx, bridge, each tier-1 agent: installed? logged in?
-acp_agents()                      # data.frame: name, tier, command, installed
-acp_version()
+| Purpose | Functions |
+|---|---|
+| Setup | `acp_install()`, `acp_uninstall()`, `acp_supported_version()` |
+| Diagnostics | `acp_agents()`, `acp_available()`, `acp_version()`, `acp_sitrep()` |
+| Chat and discovery | `chat_acp()`, `acp_chat_close()`, `models_acp()` |
+| Scripting | `acp_exec()`, `acp_exec_events()`, `acp_structured()` |
+| Bridge | `acp_bridge_status()`, `acp_bridge_stop()` |
 
-# ellmer
-chat_acp(
-  agent = "claude",
-  system_prompt = NULL,
-  model = NULL,
-  ...,                            # must be empty (rlang::check_dots_empty)
-  cwd = NULL,                     # NULL = fresh temp dir
-  permissions = c("deny-all", "approve-reads", "approve-all"),
-  show_activity = FALSE,
-  timeout = NULL,
-  echo = NULL
-)
-models_acp(agent = "claude")
-
-# Scripting (CLI wrapper)
-acp_exec(prompt, agent = "claude", ..., cwd = NULL, permissions = "deny-all", model = NULL, timeout = NULL)
-acp_exec_events(...)              # same, returns parsed ACP events
-
-# Sessions (thin, mirrors acpx)
-acp_sessions(agent, cwd = ".")
-acp_session_new(agent, name = NULL, cwd = ".")
-acp_session_close(agent, name = NULL, cwd = ".")
-acp_session_history(agent, name = NULL, cwd = ".", limit = 20)
-
-# Bridge (auto-managed; exported for debugging)
-acp_bridge_status()
-acp_bridge_stop()
-```
-
-Conditions (all `cli::cli_abort()` with classes, parent `acpr_error`):
-`acpr_error_not_installed`, `acpr_error_node_version`, `acpr_error_agent_not_logged_in`, `acpr_error_usage` (exit 2), `acpr_error_timeout` (3), `acpr_error_no_session` (4), `acpr_error_permission_denied` (5), `acpr_error_interrupted` (130), `acpr_error_agent` (1), `acpr_error_unsupported` (ellmer feature an agent cannot honour).
-Every message says what failed and the next step (for example "Run `acp_install()`" or "Run `claude` once in a terminal to log in").
+Low-level session helpers are internal. To resume a chat, pass the existing session ID and matching working directory to `chat_acp()`.
 
 ## 7. Engineering principles (posit-dev / r-lib)
 
 Sources: the [posit-dev/skills](https://github.com/posit-dev/skills) repo (`r-lib/r-package-development`, `r-testthat`, `r-cli`, `r-lifecycle`, `r-tidyverse-style`, `r-cran-extrachecks`; `posit-dev/describe-design`, `critical-code-reviewer`, `review-testing`, `implement`, `new-work`; `shiny/shiny-bslib`; `open-source/create-release-checklist`), the [tidyverse design guide](https://design.tidyverse.org/), and [R Packages (2e)](https://r-pkgs.org/).
 
 - **Tooling**: devtools, usethis, roxygen2 (markdown), testthat 3e, pkgdown, Air formatter, lintr/jarl; `NEWS.md` per user-facing change.
-- **Dependencies**: Imports kept to `ellmer`, `cli`, `rlang`, `processx`, `jsonlite`, `httr2`. Suggests: `shiny`, `shinychat`, `testthat`, `withr`. No tidyverse-wide dependencies.
+- **Dependencies**: [DESCRIPTION](DESCRIPTION) lists imports and optional packages. Follow the import restrictions in [AGENTS.md](AGENTS.md).
+
 - **API design**: required args first, then optional; `...` must be empty and checked; argument values validated with `rlang::arg_match()` and the `check_*` helpers; no hidden global state other than the bridge handle.
 - **Messages**: cli semantic markup everywhere, classed conditions, snapshot-tested.
 - **Lifecycle**: everything starts `experimental` (lifecycle badges); breaking changes go through `lifecycle::deprecate_*()` once anything is marked stable.
@@ -214,12 +176,10 @@ Sources: the [posit-dev/skills](https://github.com/posit-dev/skills) repo (`r-li
 | Layer | How | Where it runs |
 |---|---|---|
 | R unit | Pure functions (arg checks, NDJSON parsing, exit-code mapping, resolution order) | CI, all OS |
-| CLI wrapper | `acpx --agent "node tests/fake-agent.mjs"`: a scripted fake ACP agent (built on the ACP TypeScript SDK) that replays scenarios: text, thinking, tool activity, permission request, timeout, error | CI, all OS (Node 22 + pinned acpx) |
-| Bridge contract | Node tests for OpenAI request/response shapes, SSE framing, prefix-fingerprint logic, token auth | CI |
-| ellmer integration | `chat_acp()` against the bridge plus the fake agent: chat, stream, async, clone, set_turns, errors | CI |
-| Shiny | `shinytest2` smoke test of an example app against the fake agent | CI (Linux) |
-| Messages | `expect_snapshot()` for every user-facing error and sitrep output | CI |
-| Live agents | `ACPR_LIVE_AGENTS=claude,codex,...` runs a short scenario per tier-1 agent against real subscriptions | Maintainer machine only, before each release |
+| CLI and bridge | Subscription-free integration tests with `tests/testthat/fixtures/fake-agent.mjs` and pinned acpx | R CMD check |
+| ellmer tools | Chat, streaming, follow-up and tool removal in `test-ellmer-tools.R` | R CMD check |
+| Shiny | Manual playground check of the tool card and R execution receipt | Local |
+| Live agents | `just test-live` checks two-turn chats with authenticated Codex and Antigravity installations | Manual only |
 
 The target package-check platforms are macOS, Linux, and Windows. The [R CMD check workflow](.github/workflows/R-CMD-check.yaml) defines the active matrix. Separate workflows publish pkgdown to GitHub Pages and measure test coverage.
 
@@ -227,15 +187,13 @@ The target package-check platforms are macOS, Linux, and Windows. The [R CMD che
 
 ```
 acpr/
-  DESCRIPTION  NAMESPACE  LICENSE  NEWS.md  README.Rmd  VISION.md  AGENTS.md
-  R/
-    acpr-package.R  acpx-resolve.R  acpx-install.R  acpx-run.R  events.R
-    errors.R  sitrep.R  agents.R  sessions.R  exec.R
-    bridge.R  chat-acp.R  models.R  shiny.R  zzz.R
-  inst/bridge/      acpr-bridge.mjs  package.json (pins acpx)  test/
-  inst/examples/    chat/ (minimal)  playground/ (full API tour)
-  tests/testthat/   fixtures/fake-agent.mjs  scenarios/*.json  _snaps/
-  vignettes/        acpr.Rmd  shiny.Rmd  safety.Rmd  agents.Rmd
+  DESCRIPTION  NAMESPACE  LICENSE  NEWS.md  README.md  VISION.md  AGENTS.md
+  R/                package sources
+  man/              generated help
+  inst/bridge/      acpr-bridge.mjs  ellmer-mcp.mjs
+  inst/examples/    chat/  playground/
+  inst/scripts/     test-live-agents.R
+  tests/testthat/   tests and fixtures
   design/           (describe-design notes, spike reports)
   .github/workflows/  R-CMD-check.yaml  pkgdown.yaml  test-coverage.yaml
 ```
@@ -255,12 +213,12 @@ acpr/
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| acpx is pre-1.0 and changes | Breakage | Pin a tested version per acpr release; only use documented surfaces (raw ACP NDJSON, exit codes, `acpx/runtime`); version-range check in sitrep |
-| Vendor terms on subscription use through third-party clients | User account risk | Local, personal scope (D2); acpr only drives the official vendor CLIs that acpx launches; a terms section in README and vignette; deployed-env warning |
+| acpx is pre-1.0 and changes | Breakage | Pin a tested version per acpr release; only use documented surfaces (raw ACP NDJSON, exit codes, `acpx/runtime`); version equality check in sitrep |
+| Vendor terms on subscription use through third-party clients | User account risk | Local, personal scope (D2); acpr only drives the official vendor CLIs that acpx launches; a terms section in README; deployed-env warning |
 | ellmer internals change | Breakage | Use only exported ellmer API (`chat_openai_compatible`); upstream extension-point proposal |
 | Agents are not plain LLMs (latency, side effects, own tools) | Surprise, slowness | Plain-chat default, warm sessions, honest docs; `show_activity` |
 | Permission policy is not a sandbox | Data exposure | Default empty temp cwd and deny-all; document the limits; no "safe" wording in the API |
-| Stateless vs stateful mismatch | Wrong context | Fingerprint prefix logic, fork on divergence, tests for clone/set_turns |
+| Stateless vs stateful mismatch | Wrong context | Fingerprint prefix logic, fork on divergence, tests for set_turns |
 | Node availability on user machines | Install friction | `acp_sitrep()` with exact fix steps; clear `acpr_error_node_version` |
 | Windows process/port quirks | Flaky | CI on Windows from P1 |
 
@@ -269,13 +227,13 @@ acpr/
 - **ellmer**: open an issue (linked to #1173) proposing that `chat_perform()` dispatch on the provider (S7 generic), with acpr as the motivating case. If accepted, acpr ships an R-native `ProviderAcp` and retires the bridge.
 - **acpx**: report adapter inconsistencies upstream instead of special-casing them in acpr.
 
-## 13. Open questions
+## 13. Release decisions
 
-| # | Question | My default if you don't decide |
+| # | Question | Decision |
 |---|---|---|
-| Q1 | GitHub owner/org and license | Your personal account; MIT (same as acpx) |
+| Q1 | GitHub owner/org and license | freestatman/acpr, MIT |
 | Q2 | Is the tool bridge (U7) required for 0.1.0, or can it ship after? | Included in 0.1.0. Live adapter verification remains open. |
 | Q3 | Deployed environment detected: warn, or refuse unless an option is set? | Warn once |
 | Q4 | Show the agent's own tool activity in chat by default? | Hidden (`show_activity = FALSE`) |
-| Q5 | Should the low-level sessions API ship in 0.1.0, or only `chat_acp()` + `acp_exec()` + setup? | Ship the thin sessions API |
+| Q5 | Should the low-level sessions API ship in 0.1.0, or only `chat_acp()` + `acp_exec()` + setup? | Keep low-level session helpers internal |
 | Q6 | One `chat_acp(agent =)` constructor, or also sugar like `chat_acp_claude()`? | One constructor only |

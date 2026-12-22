@@ -181,6 +181,11 @@ acp_validate_schema <- function(value, schema, path = "$") {
 #' validates the parsed result in R, and retries with validation feedback up to
 #' `max_retries` times on the same warm ACP session.
 #'
+#' Validation covers primitive types, string enums, array items, object
+#' properties, required fields and `additionalProperties = FALSE`. Optional
+#' object fields may be null. Other JSON Schema constraints, such as numeric
+#' bounds and string patterns, are not enforced.
+#'
 #' @param prompt Character scalar prompt text.
 #' @param type An `ellmer` type specification (e.g. [ellmer::type_object()],
 #'   [ellmer::type_array()], [ellmer::type_from_schema()]) or a plain JSON

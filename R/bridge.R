@@ -391,6 +391,11 @@ acp_bridge_request <- function(method, path, body = NULL, query = NULL, call = r
 #' exits or the package unloads.
 #'
 #' @details
+#' After upgrading the package, restart the R process hosting the app.
+#' To reload only the bridge script, call `acp_bridge_stop()` in that R
+#' session and recreate your chats. Stopping the bridge disconnects all
+#' conversations in the session.
+#'
 #' At startup, the bridge uses the first existing `acpx` launcher selected by
 #' the `acpr.acpx_path` option, the `ACPR_ACPX` environment variable, the managed
 #' installation, or `PATH`, in that order. It loads the runtime from that same

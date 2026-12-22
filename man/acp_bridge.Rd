@@ -25,6 +25,11 @@ first \code{\link[=chat_acp]{chat_acp()}} or \code{\link[=models_acp]{models_acp
 exits or the package unloads.
 }
 \details{
+After upgrading the package, restart the R process hosting the app.
+To reload only the bridge script, call \code{acp_bridge_stop()} in that R
+session and recreate your chats. Stopping the bridge disconnects all
+conversations in the session.
+
 At startup, the bridge uses the first existing \code{acpx} launcher selected by
 the \code{acpr.acpx_path} option, the \code{ACPR_ACPX} environment variable, the managed
 installation, or \code{PATH}, in that order. It loads the runtime from that same

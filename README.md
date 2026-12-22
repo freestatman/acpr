@@ -25,7 +25,7 @@ acpr::acp_install()   # installs the tested version of acpx for acpr
 acpr::acp_sitrep()    # checks Node.js, acpx, and installed agent CLIs
 ```
 
-See `?acp_bridge` if you prefer to point `acpr` at an existing `acpx` installation.
+See `?acpr::acp_bridge` if you prefer to point `acpr` at an existing `acpx` installation.
 
 ## Usage
 
@@ -61,12 +61,13 @@ acpr::acp_chat_close(chat)
 `permissions = "deny-all"`, registered R tools have your R session's access
 and their results go back to the agent. Validate inputs and limit returned data.
 Agent configuration may prevent MCP use. The bridge handles one call at a time.
-Changing the tool definitions starts a new ACP session with the chat transcript.
+Changing the advertised tool definitions starts a new ACP session with the chat transcript on the next turn.
+Use text inputs only. The bridge can omit images and other attachments.
 For structured output, use `acp_structured()` instead of `chat$chat_structured()`.
 
 ### Use with `shinychat`
 
-Because `chat_acp()` returns a standard `ellmer::Chat`, it plugs straight into `shinychat`:
+Install the optional app dependencies with `install.packages(c("shiny", "shinychat", "bslib"))`. Then pass the chat directly to `chat_server()`:
 
 ```r
 library(shiny)
@@ -91,6 +92,16 @@ shiny::runApp(system.file("examples/chat", package = "acpr"))
 # Playground: switch agents/models/permissions, structured output, events, environment
 shiny::runApp(system.file("examples/playground", package = "acpr"))
 ```
+
+To try an R tool in the playground, select **Enable double_it R tool** and
+**Connect / apply settings**. Click **Insert example prompt** and send it.
+If the agent calls the tool, expand **Used double_it** to inspect the arguments
+and result. The **Last R call** line confirms execution in R. The separate
+**Show native agent activity in chat** setting controls the agent's own tools.
+
+If an older bridge rejects tool registration after an upgrade, restart the R
+process hosting the app and launch it again. Refreshing the browser alone
+keeps the same bridge.
 
 ### One-shot prompts, events, and structured output
 
@@ -122,7 +133,7 @@ By default, `acpr` runs them in **plain chat** mode: inside an empty temporary d
 Grant workspace access only when you need it, and only explicitly:
 
 ```r
-# Allow the agent to read (but not modify) the current project
+# Approve ACP read requests in the current project
 chat <- chat_acp("claude", cwd = ".", permissions = "approve-reads")
 ```
 
@@ -133,7 +144,7 @@ chat <- chat_acp("claude", cwd = ".", permissions = "approve-reads")
 - **First-class (Tier 1):** Antigravity (`agy`), Claude Code (`claude`), Codex (`codex`), Gemini CLI (`gemini`), GitHub Copilot (`copilot`), OpenCode (`opencode`), Qwen Code (`qwen`), and Pi (`pi`).
 - **Best-effort (Tier 2):** Other agents [acpx supports](https://acpx.sh/) (such as Cursor, OpenClaw, Kiro, Kilo Code, and Mux).
 
-Run `acp_agents()` to list all known agents and check which CLIs are on your `PATH`.
+Run `acp_agents()` to list the agents in the package registry and check which CLIs are on your `PATH`.
 
 ## Usage note & subscription Terms of Service
 

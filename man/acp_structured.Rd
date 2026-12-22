@@ -52,6 +52,12 @@ specification (such as \code{\link[ellmer:type_object]{ellmer::type_object()}}) 
 validates the parsed result in R, and retries with validation feedback up to
 \code{max_retries} times on the same warm ACP session.
 }
+\details{
+Validation covers primitive types, string enums, array items, object
+properties, required fields and \code{additionalProperties = FALSE}. Optional
+object fields may be null. Other JSON Schema constraints, such as numeric
+bounds and string patterns, are not enforced.
+}
 \examples{
 \dontrun{
 if (acp_available("codex")) {

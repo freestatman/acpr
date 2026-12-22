@@ -4,7 +4,8 @@
 #' subscription agent supported by `acpx` (such as Antigravity via `agy`,
 #' Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, or Pi).
 #' Supports text chat, streaming, and `shinychat`. Use [acp_structured()]
-#' for structured output.
+#' for structured output. Send text only. Non-text content such as images
+#' may be omitted from the prompt.
 #'
 #' Agents supporting ACP-provided stdio MCP servers can use R functions
 #' registered with `chat$register_tool()` and [ellmer::tool()]. Register only
