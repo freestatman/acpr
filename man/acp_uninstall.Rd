@@ -15,3 +15,8 @@ Stops the local \code{acpr} bridge if running and removes the \code{acpx} copy
 installed by \code{\link[=acp_install]{acp_install()}} inside \code{tools::R_user_dir("acpr", "data")}.
 Never modifies any global \code{npm} installation on \code{PATH}.
 }
+\examples{
+\dontrun{
+acp_uninstall()
+}
+}

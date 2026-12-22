@@ -12,3 +12,6 @@ A character scalar version string (for example, \code{"0.22.0"}).
 \description{
 Returns the pinned version of \code{acpx} tested with this release of \code{acpr}.
 }
+\examples{
+acp_supported_version()
+}

@@ -43,3 +43,9 @@ runtime, startup raises \code{acpr_error_not_installed} with repair guidance.
 Use \code{\link[=acp_install]{acp_install()}} to create a managed copy. If its launcher remains but
 the runtime is broken, use \code{\link[=acp_uninstall]{acp_uninstall()}} followed by \code{\link[=acp_install]{acp_install()}}.
 }
+\examples{
+acp_bridge_status()
+\dontrun{
+acp_bridge_stop()
+}
+}

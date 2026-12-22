@@ -75,7 +75,7 @@ Node is already required by acpx, and R's httpuv cannot stream SSE bodies, so th
 | U4 | "Let the agent read my project to answer questions about it." | `chat_acp("claude", cwd = ".", permissions = "approve-reads")` |
 | U5 | "Script a one-shot agent run and get the text back." | `acp_exec("summarise this repo", agent = "codex")` |
 | U6 | "Is everything installed and logged in?" | `acp_sitrep()` |
-| U7 | "Expose my R functions as tools the agent can call." (later phase) | `chat$register_tool(ellmer::tool(...))` |
+| U7 | "Expose my R functions as tools the agent can call." | `chat$register_tool(ellmer::tool(...))` |
 
 ## 5. Architecture
 
@@ -117,7 +117,7 @@ flowchart TD
 | `params` (temperature, etc.) | Classed error: not supported by ACP agents. `reasoning_effort` maps to `--config-option` where advertised | |
 | Thinking | ACP `agent_thought_chunk` becomes `ContentThinking` (spike: `preserve_thinking`) | |
 | Agent's own tool activity (reads, edits, shell) | Shown as short status lines in the stream when `show_activity = TRUE`; hidden by default | Richer shinychat display |
-| `register_tool()` / ellmer tools | Classed error: "not yet supported" | Phase 4: tool bridge |
+| `register_tool()` / ellmer tools | Supported for agents accepting ACP-provided stdio MCP servers | One call at a time |
 | `chat_structured()` | Classed error | Phase 4: schema-in-prompt + validation + retry |
 | Images / PDFs | Classed error unless the agent advertises image content | Phase 3 |
 | `get_tokens()` | Filled when the adapter reports usage | |
@@ -125,12 +125,12 @@ flowchart TD
 | `parallel_chat()` | Works; warn above N concurrent agents (each is a process) | |
 | `batch_chat()` | Classed error | |
 
-### 5.4 Tool bridge (Phase 4, needs a spike)
+### 5.4 Tool bridge (0.1.0)
 
 Goal: R functions registered with `register_tool()` run in the calling R session (so they can touch Shiny state), not in a separate process.
 Mechanism: the bridge hosts an MCP server per conversation and passes it to the ACP session.
 When the agent calls a tool, the bridge holds the MCP call open, ends the HTTP response with an OpenAI `tool_calls` finish, ellmer runs the tool in R and sends the result in the next request, and the bridge resolves the held MCP call and keeps streaming the same ACP turn.
-Fallback if this proves fragile: serve the tools from a separate R process with `mcptools` and document the limitation.
+Registered functions run with the permissions of the R process, even under ACP `deny-all`.
 
 ### 5.5 Safety profiles
 
@@ -233,7 +233,7 @@ acpr/
     errors.R  sitrep.R  agents.R  sessions.R  exec.R
     bridge.R  chat-acp.R  models.R  shiny.R  zzz.R
   inst/bridge/      acpr-bridge.mjs  package.json (pins acpx)  test/
-  inst/examples/    shinychat-basic/  shinychat-project-reader/  querychat/
+  inst/examples/    chat/ (minimal)  playground/ (full API tour)
   tests/testthat/   fixtures/fake-agent.mjs  scenarios/*.json  _snaps/
   vignettes/        acpr.Rmd  shiny.Rmd  safety.Rmd  agents.Rmd
   design/           (describe-design notes, spike reports)
@@ -248,7 +248,7 @@ acpr/
 | **P1 Core** | Package skeleton, resolve/install acpx, `acp_sitrep()`, `acp_agents()`, `acp_exec()`, events parser, sessions, error classes, CI with fake agent | `R CMD check` clean on 3 OS; sitrep correct on a real machine |
 | **P2 ellmer** | Bridge, `chat_acp()`, `models_acp()`, conversation mapping, safety profiles, feature-mapping errors | U1, U3, U5 pass live on all tier-1 agents |
 | **P3 Shiny** | Example apps, session cleanup, deployed-env warning, image input where supported, `shiny.Rmd` and `safety.Rmd` vignettes | U2, U4 pass live; shinytest2 smoke test green |
-| **P4 Tools and structure** | Tool bridge (or `mcptools` fallback), `chat_structured()` | U7 works with shinychat tool display on at least Claude and Codex |
+| **P4 Tools and structure** | Verify live tool support and investigate `chat_structured()` | U7 works with shinychat tool display on at least Claude and Codex |
 | **P5 Release 0.1.0** | pkgdown site, README, NEWS, release checklist, tag on GitHub | Release checklist complete |
 
 ## 11. Risks and mitigations
@@ -274,7 +274,7 @@ acpr/
 | # | Question | My default if you don't decide |
 |---|---|---|
 | Q1 | GitHub owner/org and license | Your personal account; MIT (same as acpx) |
-| Q2 | Is the tool bridge (U7) required for 0.1.0, or can it ship after? | After 0.1.0 (P4 becomes 0.2.0) |
+| Q2 | Is the tool bridge (U7) required for 0.1.0, or can it ship after? | Included in 0.1.0. Live adapter verification remains open. |
 | Q3 | Deployed environment detected: warn, or refuse unless an option is set? | Warn once |
 | Q4 | Show the agent's own tool activity in chat by default? | Hidden (`show_activity = FALSE`) |
 | Q5 | Should the low-level sessions API ship in 0.1.0, or only `chat_acp()` + `acp_exec()` + setup? | Ship the thin sessions API |

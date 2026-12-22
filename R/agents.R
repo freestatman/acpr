@@ -7,6 +7,8 @@
 #'
 #' @return A `data.frame` with columns `name`, `tier`, `command`, and
 #'   `installed`.
+#' @examples
+#' acp_agents()
 #' @export
 acp_agents <- function() {
   registry <- data.frame(

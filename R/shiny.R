@@ -21,7 +21,7 @@ acp_warn_if_deployed <- function() {
   invisible(FALSE)
 }
 
-acp_register_shiny_cleanup <- function(conv_id) {
+acp_register_shiny_cleanup <- function(fin_env) {
   if (!requireNamespace("shiny", quietly = TRUE)) {
     return(invisible(FALSE))
   }
@@ -30,9 +30,11 @@ acp_register_shiny_cleanup <- function(conv_id) {
     return(invisible(FALSE))
   }
   session$onSessionEnded(function() {
-    if (acp_bridge_is_alive()) {
+    if (is.environment(fin_env)) {
+      try(acp_close_conversation_env(fin_env), silent = TRUE)
+    } else if (is.character(fin_env) && nzchar(fin_env) && acp_bridge_is_alive()) {
       try(
-        acp_bridge_request("DELETE", paste0("/v1/conversations/", conv_id)),
+        acp_bridge_request("DELETE", paste0("/v1/conversations/", fin_env)),
         silent = TRUE
       )
     }

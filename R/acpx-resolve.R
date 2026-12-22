@@ -117,6 +117,10 @@ acp_path <- function(error = TRUE, call = rlang::caller_env()) {
 #' Returns the version reported by the resolved `acpx` executable.
 #'
 #' @return A character scalar version string.
+#' @examples
+#' if (acp_available()) {
+#'   acp_version()
+#' }
 #' @export
 acp_version <- function() {
   check_node_version()
@@ -153,6 +157,9 @@ acp_version <- function() {
 #'   `"claude"`). `NULL` checks only Node.js and `acpx`.
 #'
 #' @return A logical scalar (`TRUE` or `FALSE`). Never throws an error.
+#' @examples
+#' acp_available()
+#' acp_available("codex")
 #' @export
 acp_available <- function(agent = NULL) {
   node_path <- acp_node_path()

@@ -6,7 +6,7 @@
 \alias{acpr-package}
 \title{acpr: Connect 'ellmer' and 'Shiny' to AI Subscriptions via 'acpx'}
 \description{
-R wrapper for 'acpx', a headless Agent Client Protocol (ACP) client. Enables R and 'Shiny' users to connect 'ellmer' chats and scripts to subscription-backed coding agents (such as Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, and Pi) without metered API keys.
+Connects 'ellmer' chats and 'Shiny' apps to subscription-backed Agent Client Protocol (ACP) coding agents through 'acpx', a headless ACP client. Returns standard 'ellmer' chat objects so users can work with locally authenticated agents such as 'Antigravity', 'Claude Code', 'Codex', 'Gemini CLI', 'GitHub Copilot', 'OpenCode', 'Qwen Code', and 'Pi' without separate metered API keys.
 }
 \seealso{
 Useful links:

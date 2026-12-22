@@ -1,6 +1,10 @@
-# acpr 0.0.0.9000
+# acpr 0.1.0
 
-* Initial package scaffold, `acpx` resolution/install helpers, NDJSON event parser, `acp_exec()`, `acp_agents()`, `acp_sitrep()`, and thin `acp_session_*()` wrappers.
-* The bridge now loads the runtime from the selected `acpx` installation,
-  including through recognized Windows npm shims. See `?acp_bridge` for
-  launcher compatibility and recovery.
+* Initial release connecting `ellmer` and `shinychat` to subscription-backed ACP coding agents via `acpx`.
+* Registered `ellmer` tools run in the calling R session for agents supporting ACP-provided stdio MCP servers.
+* Structured validation distinguishes arrays, objects and scalars and rejects duplicate object fields.
+* Core chat and model API: `chat_acp()`, `acp_chat_close()`, and `models_acp()` backed by a loopback-only local Node.js bridge (`acp_bridge_status()`, `acp_bridge_stop()`), with automatic conversation cleanup on Shiny session end and garbage collection.
+* One-shot execution and structured output: `acp_exec()`, `acp_exec_events()` (with `as.data.frame()` and `print()` S3 methods), and `acp_structured()`.
+* Environment and installation helpers: `acp_install()`, `acp_uninstall()`, `acp_supported_version()`, `acp_version()`, `acp_available()`, `acp_agents()`, and `acp_sitrep()`.
+* Bridge runtime loading resolves `acpx/dist/runtime.js` from the selected `acpx` installation, including recognized Windows npm `.cmd` shims (`?acp_bridge`).
+* Ships two example Shiny apps: `inst/examples/chat` (minimal) and `inst/examples/playground` (full API tour).

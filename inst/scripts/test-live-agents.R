@@ -13,7 +13,7 @@ on.exit(acp_bridge_stop(), add = TRUE)
 
 test_two_turns <- function(agent) {
   cat(sprintf("\n=== Testing %s (2 turns on a single ACP session) ===\n", agent))
-  st <- acp_auth_status(agent)
+  st <- acpr:::acp_auth_status(agent)
   cat(sprintf("Auth status (%s): authenticated=%s | %s\n", agent, st$authenticated, st$detail))
   if (!isTRUE(st$authenticated)) {
     cat(sprintf("SKIP %s: not authenticated locally.\n", agent))
@@ -44,9 +44,9 @@ test_two_turns <- function(agent) {
 }
 
 test_isolated_profile_check <- function(agent) {
-  tmp_prof <- acp_profile_dir()
-  on.exit(acp_auth_logout(agent, profile = tmp_prof), add = TRUE)
-  st <- acp_auth_status(agent, profile = tmp_prof)
+  tmp_prof <- acpr:::acp_profile_dir()
+  on.exit(acpr:::acp_auth_logout(agent, profile = tmp_prof), add = TRUE)
+  st <- acpr:::acp_auth_status(agent, profile = tmp_prof)
   cat(sprintf("Isolated empty profile (%s): authenticated=%s | %s\n", agent, st$authenticated, st$detail))
   stopifnot(identical(st$authenticated, FALSE))
 }

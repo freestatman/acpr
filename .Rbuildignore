@@ -15,3 +15,5 @@
 
 ^tmp\.R$
 ^justfile$
+^archived$
+^cran-comments\.md$

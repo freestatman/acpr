@@ -9,6 +9,10 @@
 #'   managed directory.
 #'
 #' @return The path to the installed `acpx` executable, invisibly.
+#' @examples
+#' \dontrun{
+#' acp_install()
+#' }
 #' @export
 acp_install <- function(version = acp_supported_version(), force = FALSE) {
   check_node_version()
@@ -82,6 +86,10 @@ acp_install <- function(version = acp_supported_version(), force = FALSE) {
 #'
 #' @return `TRUE` if the managed installation was removed, or `FALSE` if it was
 #'   not present, invisibly.
+#' @examples
+#' \dontrun{
+#' acp_uninstall()
+#' }
 #' @export
 acp_uninstall <- function() {
   try(acp_bridge_stop(), silent = TRUE)

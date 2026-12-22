@@ -27,14 +27,17 @@ test_that("acp_extract_json handles raw JSON and markdown fenced JSON", {
   expect_true(parsed$ok)
 })
 
-test_that("acp_validate_schema catches missing required keys, wrong types, and invalid enums", {
+test_that("acp_validate_schema catches missing required keys, wrong types, unexpected fields, and invalid enums", {
   schema <- acp_type_to_schema(ellmer::type_object(
     name = ellmer::type_string(),
     n = ellmer::type_integer(),
-    tier = ellmer::type_enum(c("a", "b"))
+    tier = ellmer::type_enum(c("a", "b")),
+    note = ellmer::type_string(required = FALSE)
   ))
 
   expect_length(acp_validate_schema(list(name = "x", n = 2L, tier = "a"), schema), 0L)
+  expect_length(acp_validate_schema(list(name = "x", n = 2L, tier = "a", note = NULL), schema), 0L)
+  expect_gt(length(acp_validate_schema(list(name = "x", n = 2L, tier = "a", extra = 1), schema)), 0L)
   expect_gt(length(acp_validate_schema(list(name = "x"), schema)), 0L)
   expect_gt(length(acp_validate_schema(list(name = "x", n = 1.5, tier = "a"), schema)), 0L)
   expect_gt(length(acp_validate_schema(list(name = "x", n = 2L, tier = "z"), schema)), 0L)
@@ -78,4 +81,19 @@ test_that("acp_structured retries on invalid JSON and returns validated R list",
     acp_structured("rate acpr", type = spec, agent = "codex", max_retries = 1L),
     class = "acpr_error_structured"
   )
+})
+
+test_that("validation distinguishes JSON arrays, objects and scalars", {
+  array_schema <- list(type = "array", items = list(type = "integer"))
+  closed <- list(type = "object", properties = list(), additionalProperties = FALSE)
+  for (txt in c('1', '{"x":1}', '{}', '[[1]]')) {
+    expect_gt(length(acp_validate_schema(acp_extract_json(txt), array_schema)), 0L)
+  }
+  for (txt in c('[]', '[1,2]')) {
+    expect_length(acp_validate_schema(acp_extract_json(txt), array_schema), 0L)
+    expect_gt(length(acp_validate_schema(acp_extract_json(txt), closed)), 0L)
+  }
+  expect_length(acp_validate_schema(acp_extract_json('{}'), closed), 0L)
+  expect_gt(length(acp_validate_schema(acp_extract_json('{"x":1}'), closed)), 0L)
+  expect_gt(length(acp_validate_schema(acp_extract_json('{"x":1,"x":2}'), list(type = "object"))), 0L)
 })

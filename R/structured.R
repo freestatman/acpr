@@ -63,7 +63,7 @@ acp_extract_json <- function(text) {
     return(NULL)
   }
 
-  direct <- tryCatch(jsonlite::fromJSON(txt, simplifyVector = FALSE), error = function(e) NULL)
+  direct <- tryCatch(jsonlite::parse_json(txt, simplifyVector = FALSE), error = function(e) NULL)
   if (!is.null(direct)) {
     return(direct)
   }
@@ -74,7 +74,7 @@ acp_extract_json <- function(text) {
   matches <- regmatches(txt, m)[[1L]]
   if (length(matches) >= 2L) {
     cand <- trimws(matches[[2L]])
-    parsed <- tryCatch(jsonlite::fromJSON(cand, simplifyVector = FALSE), error = function(e) NULL)
+    parsed <- tryCatch(jsonlite::parse_json(cand, simplifyVector = FALSE), error = function(e) NULL)
     if (!is.null(parsed)) {
       return(parsed)
     }
@@ -85,7 +85,7 @@ acp_extract_json <- function(text) {
   end_obj <- utils::tail(gregexpr("\\}", txt)[[1L]], 1L)
   if (start_obj > 0L && end_obj > start_obj) {
     cand <- substr(txt, start_obj, end_obj)
-    parsed <- tryCatch(jsonlite::fromJSON(cand, simplifyVector = FALSE), error = function(e) NULL)
+    parsed <- tryCatch(jsonlite::parse_json(cand, simplifyVector = FALSE), error = function(e) NULL)
     if (!is.null(parsed)) {
       return(parsed)
     }
@@ -95,7 +95,7 @@ acp_extract_json <- function(text) {
   end_arr <- utils::tail(gregexpr("\\]", txt)[[1L]], 1L)
   if (start_arr > 0L && end_arr > start_arr) {
     cand <- substr(txt, start_arr, end_arr)
-    parsed <- tryCatch(jsonlite::fromJSON(cand, simplifyVector = FALSE), error = function(e) NULL)
+    parsed <- tryCatch(jsonlite::parse_json(cand, simplifyVector = FALSE), error = function(e) NULL)
     if (!is.null(parsed)) {
       return(parsed)
     }
@@ -133,19 +133,21 @@ acp_validate_schema <- function(value, schema, path = "$") {
       return(sprintf("%s must be a number", path))
     }
   } else if (identical(expected, "array")) {
-    if (!is.list(value) && !is.atomic(value)) {
+    if (!is.list(value) || !is.null(names(value))) {
       return(sprintf("%s must be an array", path))
     }
     items_schema <- schema$items
     if (!is.null(items_schema)) {
-      elems <- if (is.list(value)) value else as.list(value)
-      for (i in seq_along(elems)) {
-        errors <- c(errors, acp_validate_schema(elems[[i]], items_schema, paste0(path, "[", i, "]")))
+      for (i in seq_along(value)) {
+        errors <- c(errors, acp_validate_schema(value[[i]], items_schema, paste0(path, "[", i, "]")))
       }
     }
   } else if (identical(expected, "object")) {
-    if (!is.list(value)) {
+    if (!is.list(value) || is.null(names(value))) {
       return(sprintf("%s must be an object", path))
+    }
+    if (anyDuplicated(names(value))) {
+      return(sprintf("%s contains duplicate fields", path))
     }
     req_keys <- unlist(schema$required %||% list())
     present <- names(value) %||% character()
@@ -154,8 +156,18 @@ acp_validate_schema <- function(value, schema, path = "$") {
       errors <- c(errors, sprintf("%s missing required field(s): %s", path, paste(missing_keys, collapse = ", ")))
     }
     props <- schema$properties %||% list()
+    if (identical(schema$additionalProperties, FALSE)) {
+      extra_keys <- setdiff(present, names(props))
+      if (length(extra_keys) > 0L) {
+        errors <- c(errors, sprintf("%s contains unexpected field(s): %s", path, paste(extra_keys, collapse = ", ")))
+      }
+    }
     for (nm in intersect(present, names(props))) {
-      errors <- c(errors, acp_validate_schema(value[[nm]], props[[nm]], paste0(path, ".", nm)))
+      val <- value[[nm]]
+      if (is.null(val) && !(nm %in% req_keys)) {
+        next
+      }
+      errors <- c(errors, acp_validate_schema(val, props[[nm]], paste0(path, ".", nm)))
     }
   }
 
@@ -180,13 +192,22 @@ acp_validate_schema <- function(value, schema, path = "$") {
 #' @param cwd Working directory for the agent (`NULL` = empty temp directory).
 #' @param permissions Permission policy: `"deny-all"` (default),
 #'   `"approve-reads"`, or `"approve-all"`.
-#' @param profile Optional isolated per-user credential profile directory.
 #' @param model Optional model identifier.
 #' @param timeout Optional per-turn timeout in seconds.
 #' @param max_retries Non-negative integer maximum validation retries (default
 #'   `1L`).
 #'
 #' @return A validated R object parsed from the agent's JSON response.
+#' @examples
+#' \dontrun{
+#' if (acp_available("codex")) {
+#'   spec <- ellmer::type_object(
+#'     name = ellmer::type_string(),
+#'     score = ellmer::type_integer()
+#'   )
+#'   acp_structured("Rate ggplot2 from 1 to 10.", type = spec, agent = "codex")
+#' }
+#' }
 #' @export
 acp_structured <- function(prompt,
                            type,
@@ -195,7 +216,6 @@ acp_structured <- function(prompt,
                            system_prompt = NULL,
                            cwd = NULL,
                            permissions = c("deny-all", "approve-reads", "approve-all"),
-                           profile = NULL,
                            model = NULL,
                            timeout = NULL,
                            max_retries = 1L) {
@@ -230,7 +250,6 @@ acp_structured <- function(prompt,
     model = model,
     cwd = cwd,
     permissions = permissions,
-    profile = profile,
     timeout = timeout,
     echo = "none"
   )

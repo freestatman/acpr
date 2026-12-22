@@ -4,32 +4,59 @@
 #' the models it advertises.
 #'
 #' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`,
-#'   `"gemini"`).
-#' @param cwd Optional working directory for inspection. Defaults to `"."`.
-#' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]).
+#'   `"gemini"`), or an `AsIs` custom command (via `I("...")` or
+#'   `I(c("node", ...))`).
+#' @param ... Must be empty; reserved for future extensions.
+#' @param cwd Optional working directory for inspection. `NULL` (default) uses
+#'   a temporary empty directory.
 #'
 #' @return A `data.frame` with columns `id` and `name`.
+#' @examples
+#' \dontrun{
+#' if (acp_available("codex")) {
+#'   models_acp("codex")
+#' }
+#' }
 #' @export
-models_acp <- function(agent = "claude", cwd = ".", profile = NULL) {
-  if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
-    acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
-  }
-  if (!is.character(cwd) || length(cwd) != 1L || is.na(cwd) || !dir.exists(cwd)) {
-    acpr_abort("{.arg cwd} must be an existing directory: {.path {cwd}}.", class = "acpr_error_usage")
+models_acp <- function(agent = "claude", ..., cwd = NULL) {
+  rlang::check_dots_empty()
+
+  if (inherits(agent, "AsIs")) {
+    agent_cmd <- unclass(agent)
+    if (!is.character(agent_cmd) || length(agent_cmd) < 1L || any(is.na(agent_cmd)) || !all(nzchar(agent_cmd))) {
+      acpr_abort("{.arg agent} command must be a non-empty character vector.", class = "acpr_error_usage")
+    }
+    agent_name <- "custom"
+  } else {
+    if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
+      acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
+    }
+    resolved <- acp_resolve_agent_command(agent)
+    agent_name <- resolved$name
+    agent_cmd <- resolved$argv
   }
 
-  resolved <- acp_resolve_agent_command(agent)
-  query <- list(
-    agent = resolved$name,
-    cwd = normalizePath(cwd, mustWork = TRUE)
-  )
-  if (!is.null(resolved$argv)) {
-    query$agentCommand <- paste(resolved$argv, collapse = " ")
+  if (is.null(cwd)) {
+    cwd <- tempfile("acpr-models-")
+    dir.create(cwd, recursive = TRUE, showWarnings = FALSE)
+    on.exit(unlink(cwd, recursive = TRUE), add = TRUE)
+  } else {
+    if (!is.character(cwd) || length(cwd) != 1L || is.na(cwd) || !dir.exists(cwd)) {
+      acpr_abort("{.arg cwd} must be an existing directory: {.path {cwd}}.", class = "acpr_error_usage")
+    }
+    cwd <- normalizePath(cwd, mustWork = TRUE)
   }
-  overlay <- acp_profile_env(resolved$name, profile)
-  if (length(overlay) > 0L) {
-    query$agentEnv <- jsonlite::toJSON(as.list(overlay), auto_unbox = TRUE)
+
+  query <- list(
+    agent = agent_name,
+    cwd = cwd
+  )
+  if (!is.null(agent_cmd)) {
+    query$agentCommand <- if (length(agent_cmd) == 1L) {
+      agent_cmd
+    } else {
+      jsonlite::toJSON(as.list(agent_cmd), auto_unbox = TRUE)
+    }
   }
 
   res <- acp_bridge_request("GET", "/v1/models", query = query)

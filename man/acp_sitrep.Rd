@@ -14,3 +14,8 @@ Invisibly returns an \code{"acpr_sitrep"} list with elements \code{node},
 Checks your local environment for Node.js, \code{acpx}, and first-class agent
 CLIs, printing actionable next steps for anything missing or out of date.
 }
+\examples{
+\dontrun{
+acp_sitrep()
+}
+}

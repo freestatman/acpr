@@ -35,33 +35,7 @@ acp_check_session_name <- function(name, call = rlang::caller_env()) {
   }
 }
 
-#' Manage persistent `acpx` sessions
-#'
-#' Thin wrappers around `acpx <agent> sessions ...`, `status`, `cancel`, and
-#' `prompt` for listing, creating, ensuring/resuming, prompting, checking
-#' status, cancelling, closing, and inspecting local persistent sessions.
-#'
-#' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`),
-#'   or an `AsIs` raw command via `I("...")`.
-#' @param prompt Character scalar prompt text for `acp_session_prompt()`.
-#' @param ... Must be empty; reserved for future extensions.
-#' @param name Optional named session identifier within `cwd`.
-#' @param cwd Directory scoping the session. Defaults to `"."`.
-#' @param limit Maximum number of history entries to return (positive integer).
-#' @param permissions Permission policy passed to `acpx`: `"deny-all"` (default),
-#'   `"approve-reads"`, or `"approve-all"`.
-#' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]).
-#' @param model Optional model identifier passed via `--model`.
-#' @param timeout Optional timeout in seconds passed via `--timeout`.
-#' @param no_wait If `TRUE`, enqueue the prompt and return immediately when
-#'   another turn is already running (`--no-wait`).
-#'
-#' @return Parsed JSON response from `acpx` as a list. `acp_session_close()`
-#'   returns its result invisibly. `acp_session_prompt()` returns the
-#'   concatenated assistant response text as a character scalar.
-#' @name acp_sessions
-#' @export
+# Internal wrappers around `acpx <agent> sessions ...`, `status`, `cancel`, and `prompt`.
 acp_sessions <- function(agent = "claude", cwd = ".") {
   if (!is.character(cwd) || length(cwd) != 1L || is.na(cwd) || !dir.exists(cwd)) {
     acpr_abort("{.arg cwd} must be an existing directory: {.path {cwd}}.", class = "acpr_error_usage")
@@ -70,24 +44,18 @@ acp_sessions <- function(agent = "claude", cwd = ".") {
   acp_session_run(agent, c("list", "--local", "--filter-cwd", norm_cwd), cwd = norm_cwd)
 }
 
-#' @rdname acp_sessions
-#' @export
 acp_session_new <- function(agent = "claude", name = NULL, cwd = ".") {
   acp_check_session_name(name)
   subargs <- if (is.null(name)) "new" else c("new", "--name", name)
   acp_session_run(agent, subargs, cwd = cwd)
 }
 
-#' @rdname acp_sessions
-#' @export
 acp_session_ensure <- function(agent = "claude", name = NULL, cwd = ".") {
   acp_check_session_name(name)
   subargs <- if (is.null(name)) "ensure" else c("ensure", "--name", name)
   acp_session_run(agent, subargs, cwd = cwd)
 }
 
-#' @rdname acp_sessions
-#' @export
 acp_session_status <- function(agent = "claude", name = NULL, cwd = ".") {
   acp_check_session_name(name)
   cmd_args <- if (is.null(name)) "status" else c("status", "-s", name)
@@ -96,8 +64,6 @@ acp_session_status <- function(agent = "claude", name = NULL, cwd = ".") {
   if (!nzchar(txt)) list() else jsonlite::fromJSON(txt, simplifyVector = FALSE)
 }
 
-#' @rdname acp_sessions
-#' @export
 acp_session_cancel <- function(agent = "claude", name = NULL, cwd = ".") {
   acp_check_session_name(name)
   cmd_args <- if (is.null(name)) "cancel" else c("cancel", "-s", name)
@@ -106,16 +72,12 @@ acp_session_cancel <- function(agent = "claude", name = NULL, cwd = ".") {
   if (!nzchar(txt)) list() else jsonlite::fromJSON(txt, simplifyVector = FALSE)
 }
 
-#' @rdname acp_sessions
-#' @export
 acp_session_close <- function(agent = "claude", name = NULL, cwd = ".") {
   acp_check_session_name(name)
   subargs <- if (is.null(name)) "close" else c("close", name)
   invisible(acp_session_run(agent, subargs, cwd = cwd))
 }
 
-#' @rdname acp_sessions
-#' @export
 acp_session_history <- function(agent = "claude", name = NULL, cwd = ".", limit = 20L) {
   if (!is.numeric(limit) || length(limit) != 1L || is.na(limit) || !is.finite(limit) || limit < 1 || limit != trunc(limit)) {
     acpr_abort("{.arg limit} must be a positive integer.", class = "acpr_error_usage")
@@ -125,8 +87,6 @@ acp_session_history <- function(agent = "claude", name = NULL, cwd = ".", limit 
   acp_session_run(agent, subargs, cwd = cwd)
 }
 
-#' @rdname acp_sessions
-#' @export
 acp_session_prompt <- function(prompt,
                                agent = "claude",
                                ...,

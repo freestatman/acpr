@@ -12,7 +12,6 @@ acp_structured(
   system_prompt = NULL,
   cwd = NULL,
   permissions = c("deny-all", "approve-reads", "approve-all"),
-  profile = NULL,
   model = NULL,
   timeout = NULL,
   max_retries = 1L
@@ -37,8 +36,6 @@ or an \code{AsIs} custom command.}
 \item{permissions}{Permission policy: \code{"deny-all"} (default),
 \code{"approve-reads"}, or \code{"approve-all"}.}
 
-\item{profile}{Optional isolated per-user credential profile directory.}
-
 \item{model}{Optional model identifier.}
 
 \item{timeout}{Optional per-turn timeout in seconds.}
@@ -54,4 +51,15 @@ Prompts an ACP agent to return strictly valid JSON matching an \code{ellmer} typ
 specification (such as \code{\link[ellmer:type_object]{ellmer::type_object()}}) or a JSON Schema list,
 validates the parsed result in R, and retries with validation feedback up to
 \code{max_retries} times on the same warm ACP session.
+}
+\examples{
+\dontrun{
+if (acp_available("codex")) {
+  spec <- ellmer::type_object(
+    name = ellmer::type_string(),
+    score = ellmer::type_integer()
+  )
+  acp_structured("Rate ggplot2 from 1 to 10.", type = spec, agent = "codex")
+}
+}
 }

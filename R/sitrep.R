@@ -5,6 +5,10 @@
 #'
 #' @return Invisibly returns an `"acpr_sitrep"` list with elements `node`,
 #'   `acpx`, and `agents`.
+#' @examples
+#' \dontrun{
+#' acp_sitrep()
+#' }
 #' @export
 acp_sitrep <- function() {
   min_node <- acp_min_node_version()

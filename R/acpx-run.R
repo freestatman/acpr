@@ -56,8 +56,10 @@ acp_permission_args <- function(permissions = c("deny-all", "approve-reads", "ap
     paste0("--", permissions),
     "--non-interactive-permissions", "deny"
   )
-  if (identical(permissions, "deny-all") && isTRUE(cwd_is_temp)) {
+  if (identical(permissions, "deny-all")) {
     args <- c(args, "--no-fs", "--no-terminal")
+  } else if (identical(permissions, "approve-reads")) {
+    args <- c(args, "--no-terminal")
   }
   args
 }

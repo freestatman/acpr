@@ -82,7 +82,7 @@ acpr_abort_exit_code <- function(status,
     cls,
     acpr_error_usage = "Check the agent name, model, and options passed to {.pkg acpr}.",
     acpr_error_timeout = "Increase {.arg timeout} or retry with a smaller prompt.",
-    acpr_error_no_session = "Create a session first with {.fn acp_session_new}.",
+    acpr_error_no_session = "Omit {.arg resume} to start a fresh session, or create one with {.code acpx}.",
     acpr_error_permission_denied = "Pass {.code permissions = \"approve-reads\"} or {.code \"approve-all\"} if you want to allow tools.",
     acpr_error_interrupted = "Re-run the command if the interruption was unintentional.",
     "Run {.fn acp_sitrep} to verify that {.code acpx} and your agent CLI are installed and logged in."

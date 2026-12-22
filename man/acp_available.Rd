@@ -18,3 +18,7 @@ Returns \code{TRUE} when Node.js (>= 22.13.0) and the \code{acpx} CLI are availa
 this machine. When \code{agent} is supplied, also verifies that the corresponding
 agent CLI is installed on \code{PATH}.
 }
+\examples{
+acp_available()
+acp_available("codex")
+}

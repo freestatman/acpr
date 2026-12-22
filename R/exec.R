@@ -2,7 +2,8 @@
 #'
 #' Executes a stateless one-shot prompt using `acpx ... exec` and returns either
 #' the final assistant text (`acp_exec()`) or the parsed ACP JSON-RPC event list
-#' (`acp_exec_events()`).
+#' (`acp_exec_events()`). Pass an `"acpr_events"` object to [as.data.frame()] to
+#' inspect events as a tidy table.
 #'
 #' By default, `acpr` runs the agent in an empty temporary directory with
 #' `permissions = "deny-all"`, client filesystem access off, and terminal access
@@ -11,32 +12,38 @@
 #' @param prompt Character scalar prompt text.
 #' @param agent Agent name (for example `"codex"`, `"antigravity"`, `"claude"`,
 #'   `"gemini"`, `"copilot"`, `"opencode"`, `"qwen"`, `"pi"`), or an `AsIs` raw
-#'   command (via `I("...")`) passed to `acpx --agent` (note: `acpx` does not
-#'   support raw `--agent` command strings on Windows; configure custom agents
-#'   in `.acpxrc.json` with an `argv` array instead). `"agy"` is accepted as an
-#'   alias for `"antigravity"`.
+#'   command (via `I("...")`) or character vector argv (via `I(c("node", ...))`).
+#'   `"agy"` is accepted as an alias for `"antigravity"`.
 #' @param ... Must be empty; reserved for future extensions.
 #' @param cwd Working directory for the agent. `NULL` (default) creates an empty
 #'   temporary directory that is removed after the call finishes.
 #' @param permissions Permission policy passed to `acpx`: `"deny-all"` (default),
 #'   `"approve-reads"`, or `"approve-all"`.
-#' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]).
 #' @param model Optional model identifier passed via `--model`.
 #' @param timeout Optional timeout in seconds passed via `--timeout`.
 #'
 #' @return
 #' - `acp_exec()` returns a character scalar containing the concatenated
 #'   assistant response text.
-#' - `acp_exec_events()` returns a list of `"acpr_event"` objects parsed from
-#'   `acpx`'s raw ACP NDJSON stream.
+#' - `acp_exec_events()` returns an `"acpr_events"` list of `"acpr_event"`
+#'   objects parsed from `acpx`'s raw ACP NDJSON stream. Use `as.data.frame()`
+#'   to coerce it into a data frame with columns `seq`, `type`, `text`,
+#'   `tool_title`, `tool_status`, and `stop_reason`.
+#' @examples
+#' \dontrun{
+#' if (acp_available("codex")) {
+#'   acp_exec("Explain tidy data in one sentence.", agent = "codex")
+#'
+#'   ev <- acp_exec_events("Explain ACP in two bullets.", agent = "codex")
+#'   as.data.frame(ev)
+#' }
+#' }
 #' @export
 acp_exec <- function(prompt,
                      agent = "claude",
                      ...,
                      cwd = NULL,
                      permissions = c("deny-all", "approve-reads", "approve-all"),
-                     profile = NULL,
                      model = NULL,
                      timeout = NULL) {
   rlang::check_dots_empty()
@@ -45,7 +52,6 @@ acp_exec <- function(prompt,
     agent = agent,
     cwd = cwd,
     permissions = permissions,
-    profile = profile,
     model = model,
     timeout = timeout
   )
@@ -59,7 +65,6 @@ acp_exec_events <- function(prompt,
                             ...,
                             cwd = NULL,
                             permissions = c("deny-all", "approve-reads", "approve-all"),
-                            profile = NULL,
                             model = NULL,
                             timeout = NULL) {
   rlang::check_dots_empty()
@@ -68,7 +73,13 @@ acp_exec_events <- function(prompt,
   if (!is.character(prompt) || length(prompt) != 1L || is.na(prompt) || !nzchar(trimws(prompt))) {
     acpr_abort("{.arg prompt} must be a non-empty character scalar.", class = "acpr_error_usage")
   }
-  if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
+  is_custom_cmd <- inherits(agent, "AsIs")
+  if (is_custom_cmd) {
+    cmd_vec <- unclass(agent)
+    if (!is.character(cmd_vec) || length(cmd_vec) < 1L || any(is.na(cmd_vec)) || !all(nzchar(cmd_vec))) {
+      acpr_abort("{.arg agent} command must be a non-empty character vector.", class = "acpr_error_usage")
+    }
+  } else if (!is.character(agent) || length(agent) != 1L || is.na(agent) || !nzchar(agent)) {
     acpr_abort("{.arg agent} must be a non-empty character scalar.", class = "acpr_error_usage")
   }
   if (!is.null(model) && (!is.character(model) || length(model) != 1L || is.na(model) || !nzchar(model))) {
@@ -105,8 +116,19 @@ acp_exec_events <- function(prompt,
   }
 
   resolved <- acp_resolve_agent_command(agent)
-  if (inherits(agent, "AsIs")) {
-    args <- c(args, "--agent", unclass(agent), "exec", "--", prompt)
+  if (is_custom_cmd) {
+    cmd_vec <- unclass(agent)
+    if (length(cmd_vec) > 1L) {
+      if (cwd_is_temp) {
+        cfg <- list(agents = list(custom = list(argv = as.list(cmd_vec))))
+        jsonlite::write_json(cfg, file.path(cwd, ".acpxrc.json"), auto_unbox = TRUE)
+        args <- c(args, "custom", "exec", "--", prompt)
+      } else {
+        args <- c(args, "--agent", paste(shQuote(cmd_vec), collapse = " "), "exec", "--", prompt)
+      }
+    } else {
+      args <- c(args, "--agent", cmd_vec, "exec", "--", prompt)
+    }
   } else if (!is.null(resolved$argv)) {
     if (cwd_is_temp) {
       cfg <- list(agents = stats::setNames(list(list(argv = as.list(resolved$argv))), resolved$name))
@@ -119,14 +141,10 @@ acp_exec_events <- function(prompt,
     args <- c(args, resolved$name, "exec", "--", prompt)
   }
 
-  overlay <- acp_profile_env(resolved$name, profile)
-  run_env <- if (length(overlay) > 0L) acp_merged_env(overlay) else NULL
-
   res <- acpx_run(
     args = args,
     cwd = cwd,
-    timeout = if (is.null(timeout)) NULL else timeout + 15,
-    env = run_env
+    timeout = if (is.null(timeout)) NULL else timeout + 15
   )
   parse_acp_ndjson(res$stdout)
 }

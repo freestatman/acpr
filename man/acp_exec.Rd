@@ -11,7 +11,6 @@ acp_exec(
   ...,
   cwd = NULL,
   permissions = c("deny-all", "approve-reads", "approve-all"),
-  profile = NULL,
   model = NULL,
   timeout = NULL
 )
@@ -22,7 +21,6 @@ acp_exec_events(
   ...,
   cwd = NULL,
   permissions = c("deny-all", "approve-reads", "approve-all"),
-  profile = NULL,
   model = NULL,
   timeout = NULL
 )
@@ -32,10 +30,8 @@ acp_exec_events(
 
 \item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
 \code{"gemini"}, \code{"copilot"}, \code{"opencode"}, \code{"qwen"}, \code{"pi"}), or an \code{AsIs} raw
-command (via \code{I("...")}) passed to \code{acpx --agent} (note: \code{acpx} does not
-support raw \code{--agent} command strings on Windows; configure custom agents
-in \code{.acpxrc.json} with an \code{argv} array instead). \code{"agy"} is accepted as an
-alias for \code{"antigravity"}.}
+command (via \code{I("...")}) or character vector argv (via \code{I(c("node", ...))}).
+\code{"agy"} is accepted as an alias for \code{"antigravity"}.}
 
 \item{...}{Must be empty; reserved for future extensions.}
 
@@ -45,9 +41,6 @@ temporary directory that is removed after the call finishes.}
 \item{permissions}{Permission policy passed to \code{acpx}: \code{"deny-all"} (default),
 \code{"approve-reads"}, or \code{"approve-all"}.}
 
-\item{profile}{Optional path to an isolated per-user credential profile
-directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}).}
-
 \item{model}{Optional model identifier passed via \code{--model}.}
 
 \item{timeout}{Optional timeout in seconds passed via \code{--timeout}.}
@@ -56,17 +49,30 @@ directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}).}
 \itemize{
 \item \code{acp_exec()} returns a character scalar containing the concatenated
 assistant response text.
-\item \code{acp_exec_events()} returns a list of \code{"acpr_event"} objects parsed from
-\code{acpx}'s raw ACP NDJSON stream.
+\item \code{acp_exec_events()} returns an \code{"acpr_events"} list of \code{"acpr_event"}
+objects parsed from \code{acpx}'s raw ACP NDJSON stream. Use \code{as.data.frame()}
+to coerce it into a data frame with columns \code{seq}, \code{type}, \code{text},
+\code{tool_title}, \code{tool_status}, and \code{stop_reason}.
 }
 }
 \description{
 Executes a stateless one-shot prompt using \verb{acpx ... exec} and returns either
 the final assistant text (\code{acp_exec()}) or the parsed ACP JSON-RPC event list
-(\code{acp_exec_events()}).
+(\code{acp_exec_events()}). Pass an \code{"acpr_events"} object to \code{\link[=as.data.frame]{as.data.frame()}} to
+inspect events as a tidy table.
 }
 \details{
 By default, \code{acpr} runs the agent in an empty temporary directory with
 \code{permissions = "deny-all"}, client filesystem access off, and terminal access
 off. Pass an explicit \code{cwd} and \code{permissions} to grant project access.
+}
+\examples{
+\dontrun{
+if (acp_available("codex")) {
+  acp_exec("Explain tidy data in one sentence.", agent = "codex")
+
+  ev <- acp_exec_events("Explain ACP in two bullets.", agent = "codex")
+  as.data.frame(ev)
+}
+}
 }

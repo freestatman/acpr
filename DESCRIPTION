@@ -1,15 +1,18 @@
 Package: acpr
 Title: Connect 'ellmer' and 'Shiny' to AI Subscriptions via 'acpx'
-Version: 0.0.0.9000
+Version: 0.1.0
 Authors@R:
     person("Freeman", "Wang", , "shuaichengwang@gmail.com", role = c("aut", "cre"))
-Description: R wrapper for 'acpx', a headless Agent Client Protocol (ACP)
-    client. Enables R and 'Shiny' users to connect 'ellmer' chats and scripts
-    to subscription-backed coding agents (such as Claude Code, Codex, Gemini
-    CLI, GitHub Copilot, OpenCode, Qwen Code, and Pi) without metered API keys.
+Description: Connects 'ellmer' chats and 'Shiny' apps to subscription-backed
+    Agent Client Protocol (ACP) coding agents through 'acpx', a headless ACP
+    client. Returns standard 'ellmer' chat objects so users can work with
+    locally authenticated agents such as 'Antigravity', 'Claude Code', 'Codex',
+    'Gemini CLI', 'GitHub Copilot', 'OpenCode', 'Qwen Code', and 'Pi' without
+    separate metered API keys.
 License: MIT + file LICENSE
 URL: https://github.com/freestatman/acpr
 BugReports: https://github.com/freestatman/acpr/issues
+SystemRequirements: Node.js (>= 22.13.0), npm (optional, for acp_install())
 Depends:
     R (>= 4.1.0)
 Imports:
@@ -17,11 +20,11 @@ Imports:
     ellmer,
     httr2,
     jsonlite,
-    lifecycle,
     processx,
     R6,
     rlang
 Suggests:
+    bslib,
     coro,
     shiny,
     shinychat,

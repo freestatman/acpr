@@ -12,7 +12,6 @@ chat_acp(
   ...,
   cwd = NULL,
   permissions = c("deny-all", "approve-reads", "approve-all"),
-  profile = NULL,
   resume = NULL,
   show_activity = FALSE,
   timeout = NULL,
@@ -37,14 +36,12 @@ command (via \code{I("...")}) or character vector command argv (via
 temporary directory scoped to this chat.}
 
 \item{permissions}{Permission policy passed to \code{acpx}: \code{"deny-all"} (default),
-\code{"approve-reads"}, or \code{"approve-all"}.}
-
-\item{profile}{Optional path to an isolated per-user credential profile
-directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}). When \code{NULL}, uses the
-host user's default CLI login.}
+\code{"approve-reads"}, or \code{"approve-all"}. Permission modes are ACP protocol
+policies, not an OS sandbox.}
 
 \item{resume}{Optional existing ACP session ID to resume on the agent side
-(\code{resumeSessionId}).}
+(\code{resumeSessionId}). Because \code{acpx} sessions are directory-scoped, pass the
+matching \code{cwd} when using \code{resume}.}
 
 \item{show_activity}{If \code{TRUE}, include short status lines for the agent's
 own tool calls in the assistant stream. Defaults to \code{FALSE}.}
@@ -67,12 +64,28 @@ own tool calls in the assistant stream. Defaults to \code{FALSE}.}
 Returns an ordinary \code{ellmer::Chat} object connected to any ACP-compatible
 subscription agent supported by \code{acpx} (such as Antigravity via \code{agy},
 Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, or Pi).
-Because it returns a real \code{ellmer::Chat}, it works directly with
-\code{shinychat}, \code{querychat}, \code{btw}, streaming, and async calls.
+Supports text chat, streaming, and \code{shinychat}. Use \code{\link[=acp_structured]{acp_structured()}}
+for structured output.
 }
 \details{
+Agents supporting ACP-provided stdio MCP servers can use R functions
+registered with \code{chat$register_tool()} and \code{\link[ellmer:tool]{ellmer::tool()}}. Register only
+trusted functions. They execute in the calling R session even with
+\code{permissions = "deny-all"} and return results to the agent. Calls are
+handled one at a time. Changing tools restarts the agent session with
+the conversation history.
+
 By default, \code{chat_acp()} runs in \strong{plain chat} mode: an empty temporary
 working directory, client filesystem and terminal callbacks off, and
 \code{permissions = "deny-all"}. Opt in to project access explicitly with \code{cwd}
 and \code{permissions}.
+}
+\examples{
+\dontrun{
+if (acp_available("codex")) {
+  chat <- chat_acp("codex", system_prompt = "Be concise.")
+  chat$chat("Explain tidy data in one sentence.")
+  acp_chat_close(chat)
+}
+}
 }

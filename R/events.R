@@ -202,24 +202,7 @@ print.acpr_events <- function(x, ...) {
   invisible(x)
 }
 
-#' Convert ACP events into a tidy data frame
-#'
-#' Converts an `"acpr_events"` list (from [acp_exec_events()]) or raw ACP
-#' NDJSON lines into a tidy `data.frame` with columns `seq`, `type`, `text`,
-#' `tool_title`, `tool_status`, and `stop_reason`. When `agent` is provided,
-#' runs `x` as a one-shot prompt via [acp_exec_events()] and returns its events
-#' as a `data.frame`.
-#'
-#' @param x An `"acpr_events"` object, a character vector of raw ACP NDJSON
-#'   lines, or a prompt string (when `agent` is supplied).
-#' @param agent Optional agent name. When non-`NULL`, `x` is executed as a
-#'   prompt via [acp_exec_events()] and `...` are forwarded to it.
-#' @param ... Additional arguments passed to [acp_exec_events()] when `agent`
-#'   is supplied.
-#'
-#' @return A `data.frame` with columns `seq`, `type`, `text`, `tool_title`,
-#'   `tool_status`, and `stop_reason`.
-#' @export
+# Internal helper: convert acpr_events or raw NDJSON lines into a data.frame
 acp_events <- function(x, agent = NULL, ...) {
   if (inherits(x, "acpr_events")) {
     rlang::check_dots_empty()

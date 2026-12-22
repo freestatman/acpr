@@ -5,11 +5,10 @@
 <!-- badges: end -->
 
 > [!NOTE]
-> acpr is in the design stage. The code below shows the intended API, not working code yet.
+> `acpr` is **experimental** and built with AI assistance (see [AI-assisted development](#ai-assisted-development)). Before connecting any subscription, please read [Usage note & subscription Terms of Service](#usage-note--subscription-terms-of-service).
 
-acpr lets you use the AI subscription you already pay for (Claude Pro/Max, ChatGPT plans via Codex, Gemini, GitHub Copilot, and others) from R.
-It wraps [acpx](https://acpx.sh/), a headless client for the [Agent Client Protocol](https://agentclientprotocol.com), and gives you an ordinary [ellmer](https://ellmer.tidyverse.org) chat object.
-That means it works anywhere ellmer works, including [shinychat](https://posit-dev.github.io/shinychat/), querychat and btw, with no API key.
+`acpr` lets you use the AI subscription you already pay for (Claude Code, Codex / ChatGPT, Antigravity, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, Pi, and other ACP-compatible agents) from R without a separate metered API key.
+It wraps [acpx](https://acpx.sh/), a headless client for the [Agent Client Protocol (ACP)](https://agentclientprotocol.com), and returns an ordinary [ellmer](https://ellmer.tidyverse.org) `Chat` object for text chat, streaming, and [shinychat](https://posit-dev.github.io/shinychat/).
 
 ## Installation
 
@@ -18,30 +17,61 @@ That means it works anywhere ellmer works, including [shinychat](https://posit-d
 pak::pak("freestatman/acpr")
 ```
 
-acpr needs [Node.js](https://nodejs.org) 22.13 or newer, plus the CLI of each agent you want to use, installed and logged in (for example `claude`, `codex`, `gemini`, `copilot`).
-Then:
+`acpr` requires [Node.js](https://nodejs.org) 22.13 or newer, plus the CLI of each agent you want to use installed and signed in on your machine (for example `claude`, `codex`, `agy`, `gemini`, `copilot`).
+Then install the tested `acpx` version and check your environment:
 
 ```r
 acpr::acp_install()   # installs the tested version of acpx for acpr
-acpr::acp_sitrep()    # shows what is installed and logged in, and how to fix the rest
+acpr::acp_sitrep()    # checks Node.js, acpx, and installed agent CLIs
 ```
 
-See `?acp_bridge` to use an existing acpx installation with chat or model discovery.
+See `?acp_bridge` if you prefer to point `acpr` at an existing `acpx` installation.
 
 ## Usage
+
+### Chat with `ellmer`
 
 ```r
 library(acpr)
 
-chat <- chat_acp("claude")
+chat <- chat_acp("codex")
 chat$chat("Explain tidy data in one sentence.")
+
+# Inspect models advertised by an agent
+models_acp("codex")
 ```
 
-Use it in a Shiny app exactly like any other ellmer chat:
+### Register an R tool
+
+Agents that accept ACP-provided stdio MCP servers can call functions registered
+with `ellmer`. Each function runs in your current R session.
+
+```r
+chat <- acpr::chat_acp("codex")
+double_it <- function(x) 2 * x
+chat$register_tool(ellmer::tool(
+  double_it, "Double a number", arguments = list(x = ellmer::type_number())
+))
+chat$chat("Use double_it to double 21.")
+chat$set_tools(list())  # Remove all registered tools
+acpr::acp_chat_close(chat)
+```
+
+**Only register functions you trust the agent to run.** Even with
+`permissions = "deny-all"`, registered R tools have your R session's access
+and their results go back to the agent. Validate inputs and limit returned data.
+Agent configuration may prevent MCP use. The bridge handles one call at a time.
+Changing the tool definitions starts a new ACP session with the chat transcript.
+For structured output, use `acp_structured()` instead of `chat$chat_structured()`.
+
+### Use with `shinychat`
+
+Because `chat_acp()` returns a standard `ellmer::Chat`, it plugs straight into `shinychat`:
 
 ```r
 library(shiny)
 library(shinychat)
+library(acpr)
 
 ui <- bslib::page_fillable(chat_ui("chat"))
 
@@ -52,33 +82,74 @@ server <- function(input, output, session) {
 shinyApp(ui, server)
 ```
 
-## Plain chat by default
-
-The agents behind acpx are coding agents that can read files and run commands.
-By default, acpr runs them as a plain chat: in an empty temporary folder, with every tool request denied.
-Give an agent more access only when you need it, and only on purpose:
+Two example apps ship with the package:
 
 ```r
-# Let the agent read (but not change) the current project
+# Minimal single-agent chat (set ACPR_AGENT to choose the agent)
+shiny::runApp(system.file("examples/chat", package = "acpr"))
+
+# Playground: switch agents/models/permissions, structured output, events, environment
+shiny::runApp(system.file("examples/playground", package = "acpr"))
+```
+
+### One-shot prompts, events, and structured output
+
+```r
+# Stateless one-shot prompt
+acp_exec("Summarize the tidy data principles in 3 bullets.", agent = "codex")
+
+# Tidy data.frame of ACP events (message chunks, thought chunks, tool calls)
+ev <- acp_exec_events("Explain ACP in two sentences.", agent = "codex")
+as.data.frame(ev)
+
+# Schema-validated structured extraction using ellmer types
+acp_structured(
+  "Summarize ggplot2 in one sentence with a maturity score from 1 to 10.",
+  type = ellmer::type_object(
+    name = ellmer::type_string(),
+    summary = ellmer::type_string(),
+    score = ellmer::type_integer()
+  ),
+  agent = "codex"
+)
+```
+
+## Plain chat by default
+
+The agents behind `acpx` are coding agents capable of reading files and executing shell commands.
+By default, `acpr` runs them in **plain chat** mode: inside an empty temporary directory (`cwd = NULL`), with client filesystem and terminal callbacks disabled and `permissions = "deny-all"`.
+
+Grant workspace access only when you need it, and only explicitly:
+
+```r
+# Allow the agent to read (but not modify) the current project
 chat <- chat_acp("claude", cwd = ".", permissions = "approve-reads")
 ```
 
-These settings are policies, not a sandbox. See `vignette("safety")`.
+**Important:** Permission modes (`"deny-all"`, `"approve-reads"`, `"approve-all"`) are ACP protocol policies, **not** an OS sandbox—an agent adapter may still invoke its own native tools according to its local configuration. See `?chat_acp` and [VISION.md](VISION.md) for details.
 
 ## Supported agents
 
-Full support: Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, Pi.
-Every other agent [acpx supports](https://acpx.sh/) works on a best-effort basis.
-`acp_agents()` lists them all.
+- **First-class (Tier 1):** Antigravity (`agy`), Claude Code (`claude`), Codex (`codex`), Gemini CLI (`gemini`), GitHub Copilot (`copilot`), OpenCode (`opencode`), Qwen Code (`qwen`), and Pi (`pi`).
+- **Best-effort (Tier 2):** Other agents [acpx supports](https://acpx.sh/) (such as Cursor, OpenClaw, Kiro, Kilo Code, and Mux).
 
-## Scope and terms
+Run `acp_agents()` to list all known agents and check which CLIs are on your `PATH`.
 
-acpr is for one person using their own subscription on their own machine.
-It is not meant for deployed or multi-user apps, and it does not help share a subscription.
-You are responsible for following your AI provider's terms of service.
+## Usage note & subscription Terms of Service
+
+- **Your computer, your subscriptions.** `acpr` runs locally on your machine and invokes the vendor CLIs you already installed and signed into. Your prompts—and any project files you explicitly opt in to share—go straight from your machine to the AI provider you chose through your own account. Each vendor CLI owns its own authentication: `acpr` never reads, stores, refreshes, or forwards subscription tokens, and does not proxy traffic through any third-party service.
+- **Check and comply with your provider's Terms of Service.** Headless and third-party CLI harness usage draws from your signed-in subscription's limits and is governed strictly by your AI provider's current Terms of Service, Acceptable Use Policy, and plan rules (consumer vs. Team/Enterprise/API). Provider policies regarding third-party harnesses, CLI automation, and subscription OAuth logins vary by vendor and can change without notice (for example, some consumer plans restrict subscription credentials to official first-party interfaces or treat automated usage differently from interactive use). **You are solely responsible for checking and complying with each provider's terms before using `acpr`.**
+- **Personal use only; use API keys for shared or production apps.** Subscription allowances assume ordinary personal use by one person on their own account. Do not use `acpr` to pool, share, proxy, or resell a subscription across users. For deployed, multi-user, or always-on production applications, use a metered developer API key directly with `ellmer` (such as `ellmer::chat_anthropic()`, `ellmer::chat_openai()`, or `ellmer::chat_google_gemini()`).
+- **Review outputs and agent actions.** AI-generated responses can be inaccurate, and opting in to `approve-reads` or `approve-all` allows local file access or command execution. You are responsible for reviewing outputs and any local actions taken by an agent.
+- **No warranty.** `acpr` is open-source software licensed under the MIT License and provided "as is", without warranty of any kind.
+
+## AI-assisted development
+
+This package was designed, implemented, and documented with substantial **AI assistance** under human direction and review.
+Correctness is guarded by a subscription-free `testthat` suite (using a scripted fake ACP agent driven through `acpx`) and `R CMD check`, but as an experimental AI-assisted project, please inspect the code and verify behavior for your own use case—especially before granting workspace permissions beyond the default `"deny-all"`.
 
 ## Related
 
-- [ellmer](https://ellmer.tidyverse.org): the chat interface acpr plugs into.
-- [acpx](https://github.com/openclaw/acpx): the ACP client acpr wraps.
-- [VISION.md](VISION.md): what acpr is and is not.
+- [ellmer](https://ellmer.tidyverse.org): the chat interface `acpr` plugs into.
+- [acpx](https://github.com/openclaw/acpx): the headless ACP client `acpr` wraps.
+- [VISION.md](VISION.md): design principles, scope, and non-goals.

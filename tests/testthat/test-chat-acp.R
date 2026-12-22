@@ -61,3 +61,64 @@ test_that("chat_acp returns a real ellmer::Chat driven end-to-end by the Node br
   expect_true(acp_bridge_stop())
   expect_false(acp_bridge_status()$running)
 })
+
+test_that("chat_acp applies explicit model on initial turn and after history fork", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"), winslash = "/")
+  on.exit(acp_bridge_stop(), add = TRUE)
+
+  acp_bridge_stop()
+  chat <- chat_acp(
+    agent = I(c("node", fixture)),
+    model = "custom-model-v1",
+    echo = "none"
+  )
+  ans1 <- chat$chat("check model")
+  expect_match(ans1, "Echo \\[custom-model-v1\\]:.*check model")
+
+  # Forking history creates a fresh ACP session and must re-apply the model
+  chat$set_turns(list())
+  ans2 <- chat$chat("after fork")
+  expect_match(ans2, "Echo \\[custom-model-v1\\]:.*after fork")
+})
+
+test_that("chat_acp warns when resume is used without explicit cwd and cleans up on GC", {
+  skip_if(is.null(acp_path(error = FALSE)), "acpx not installed")
+  fixture <- normalizePath(testthat::test_path("fixtures", "fake-agent.mjs"), winslash = "/")
+  on.exit(acp_bridge_stop(), add = TRUE)
+
+  acp_bridge_stop()
+  expect_warning(
+    ch <- chat_acp(agent = I(c("node", fixture)), resume = "sess-123", echo = "none"),
+    "explicit `cwd`"
+  )
+  expect_identical(acp_bridge_status()$conversations, 1L)
+  expect_true(acp_chat_close(ch))
+  expect_false(acp_chat_close(ch)) # idempotent
+  expect_identical(acp_bridge_status()$conversations, 0L)
+
+  # Garbage-collecting an unclosed chat automatically frees its bridge conversation
+  ch2 <- chat_acp(agent = I(c("node", fixture)), echo = "none")
+  expect_identical(acp_bridge_status()$conversations, 1L)
+  rm(ch2)
+  invisible(gc())
+  expect_identical(acp_bridge_status()$conversations, 0L)
+})
+
+test_that("models_acp checks dots and JSON-encodes multi-arg agent commands with spaces", {
+  expect_error(models_acp("codex", extra = 1), class = "rlib_error_dots_nonempty")
+
+  captured_query <- NULL
+  testthat::local_mocked_bindings(
+    acp_bridge_request = function(method, path, body = NULL, query = NULL, call = rlang::caller_env()) {
+      captured_query <<- query
+      list(data = list(list(id = "m1", name = "Model 1")))
+    }
+  )
+
+  df <- models_acp(I(c("/Applications/My Agent/bin", "acp", "--stdio")))
+  expect_identical(df$id, "m1")
+  expect_identical(df$name, "Model 1")
+  parsed_cmd <- jsonlite::fromJSON(captured_query$agentCommand)
+  expect_identical(parsed_cmd, c("/Applications/My Agent/bin", "acp", "--stdio"))
+})

@@ -16,3 +16,6 @@ first-class documented and tested agents, \code{2} for best-effort agents
 supported through \code{acpx}), the CLI command checked on \code{PATH}, and whether
 that CLI is currently installed locally.
 }
+\examples{
+acp_agents()
+}

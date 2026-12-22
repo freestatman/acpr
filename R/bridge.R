@@ -414,6 +414,11 @@ acp_bridge_request <- function(method, path, body = NULL, query = NULL, call = r
 #'   and `conversations`.
 #' - `acp_bridge_stop()` stops the bridge if running and returns `TRUE` if it
 #'   was stopped or `FALSE` if it was not running, invisibly.
+#' @examples
+#' acp_bridge_status()
+#' \dontrun{
+#' acp_bridge_stop()
+#' }
 #' @name acp_bridge
 #' @export
 acp_bridge_status <- function() {

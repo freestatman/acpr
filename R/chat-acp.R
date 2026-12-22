@@ -3,8 +3,15 @@
 #' Returns an ordinary `ellmer::Chat` object connected to any ACP-compatible
 #' subscription agent supported by `acpx` (such as Antigravity via `agy`,
 #' Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, or Pi).
-#' Because it returns a real `ellmer::Chat`, it works directly with
-#' `shinychat`, `querychat`, `btw`, streaming, and async calls.
+#' Supports text chat, streaming, and `shinychat`. Use [acp_structured()]
+#' for structured output.
+#'
+#' Agents supporting ACP-provided stdio MCP servers can use R functions
+#' registered with `chat$register_tool()` and [ellmer::tool()]. Register only
+#' trusted functions. They execute in the calling R session even with
+#' `permissions = "deny-all"` and return results to the agent. Calls are
+#' handled one at a time. Changing tools restarts the agent session with
+#' the conversation history.
 #'
 #' By default, `chat_acp()` runs in **plain chat** mode: an empty temporary
 #' working directory, client filesystem and terminal callbacks off, and
@@ -21,12 +28,11 @@
 #' @param cwd Working directory for the agent. `NULL` (default) creates an empty
 #'   temporary directory scoped to this chat.
 #' @param permissions Permission policy passed to `acpx`: `"deny-all"` (default),
-#'   `"approve-reads"`, or `"approve-all"`.
-#' @param profile Optional path to an isolated per-user credential profile
-#'   directory (for example from [acp_profile_dir()]). When `NULL`, uses the
-#'   host user's default CLI login.
+#'   `"approve-reads"`, or `"approve-all"`. Permission modes are ACP protocol
+#'   policies, not an OS sandbox.
 #' @param resume Optional existing ACP session ID to resume on the agent side
-#'   (`resumeSessionId`).
+#'   (`resumeSessionId`). Because `acpx` sessions are directory-scoped, pass the
+#'   matching `cwd` when using `resume`.
 #' @param show_activity If `TRUE`, include short status lines for the agent's
 #'   own tool calls in the assistant stream. Defaults to `FALSE`.
 #' @param timeout Optional per-turn timeout in seconds.
@@ -38,6 +44,14 @@
 #' - `chat_acp()` returns an `ellmer::Chat` R6 object.
 #' - `acp_chat_close()` closes the backing bridge conversation and returns
 #'   `TRUE`/`FALSE` invisibly.
+#' @examples
+#' \dontrun{
+#' if (acp_available("codex")) {
+#'   chat <- chat_acp("codex", system_prompt = "Be concise.")
+#'   chat$chat("Explain tidy data in one sentence.")
+#'   acp_chat_close(chat)
+#' }
+#' }
 #' @export
 chat_acp <- function(agent = "claude",
                      system_prompt = NULL,
@@ -45,7 +59,6 @@ chat_acp <- function(agent = "claude",
                      ...,
                      cwd = NULL,
                      permissions = c("deny-all", "approve-reads", "approve-all"),
-                     profile = NULL,
                      resume = NULL,
                      show_activity = FALSE,
                      timeout = NULL,
@@ -85,13 +98,16 @@ chat_acp <- function(agent = "claude",
     acpr_abort("{.arg resume} must be `NULL` or a non-empty character scalar.", class = "acpr_error_usage")
   }
 
-  agent_env <- acp_profile_env(agent_name, profile)
-  if (is.null(profile)) {
-    acp_warn_if_deployed()
-  }
+  acp_warn_if_deployed()
 
   cwd_is_temp <- is.null(cwd)
   if (cwd_is_temp) {
+    if (!is.null(resume)) {
+      cli::cli_warn(c(
+        "{.arg resume} was supplied without an explicit {.arg cwd}.",
+        i = "{.code acpx} sessions are scoped to a working directory; pass the session's {.arg cwd} to resume it reliably."
+      ))
+    }
     cwd <- tempfile("acpr-chat-")
     dir.create(cwd, recursive = TRUE, showWarnings = FALSE)
   } else {
@@ -117,7 +133,6 @@ chat_acp <- function(agent = "claude",
     body = list(
       agent = agent_name,
       agentCommand = if (is.null(agent_cmd)) NULL else if (length(agent_cmd) == 1L) agent_cmd else as.list(agent_cmd),
-      agentEnv = if (length(agent_env) == 0L) NULL else as.list(agent_env),
       cwd = cwd,
       cwdIsTemp = cwd_is_temp,
       permissions = permissions,
@@ -131,7 +146,14 @@ chat_acp <- function(agent = "claude",
     )
   )
 
-  acp_register_shiny_cleanup(conv$id)
+  fin_env <- new.env(parent = emptyenv())
+  fin_env$id <- conv$id
+  fin_env$closed <- FALSE
+  reg.finalizer(fin_env, function(e) {
+    acp_close_conversation_env(e)
+  }, onexit = TRUE)
+
+  acp_register_shiny_cleanup(fin_env)
 
   conv_token <- conv$token
   chat_args <- list(
@@ -149,12 +171,34 @@ chat_acp <- function(agent = "claude",
   chat <- do.call(ellmer::chat_openai_compatible, chat_args)
   attr(chat, "acpr_conversation_id") <- conv$id
   attr(chat, "acpr_agent") <- agent_name
+  attr(chat, "acpr_finalizer") <- fin_env
   chat
+}
+
+acp_close_conversation_env <- function(fin_env) {
+  if (!is.environment(fin_env) || isTRUE(fin_env$closed)) {
+    return(invisible(FALSE))
+  }
+  conv_id <- fin_env$id
+  if (is.null(conv_id) || !nzchar(conv_id) || !acp_bridge_is_alive()) {
+    fin_env$closed <- TRUE
+    return(invisible(FALSE))
+  }
+  fin_env$closed <- TRUE
+  res <- tryCatch(
+    acp_bridge_request("DELETE", paste0("/v1/conversations/", conv_id)),
+    error = function(e) list(deleted = FALSE)
+  )
+  invisible(isTRUE(res$deleted))
 }
 
 #' @rdname chat_acp
 #' @export
 acp_chat_close <- function(chat) {
+  fin_env <- attr(chat, "acpr_finalizer")
+  if (is.environment(fin_env)) {
+    return(acp_close_conversation_env(fin_env))
+  }
   conv_id <- attr(chat, "acpr_conversation_id")
   if (is.null(conv_id) || !nzchar(conv_id) || !acp_bridge_is_alive()) {
     return(invisible(FALSE))

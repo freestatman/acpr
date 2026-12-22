@@ -42,9 +42,31 @@ test_that("acp_exec preserves explicit cwd and passes model and permissions", {
   expect_true(dir.exists(proj_dir))
   expect_true("--approve-reads" %in% captured$args)
   expect_false("--no-fs" %in% captured$args)
+  expect_true("--no-terminal" %in% captured$args)
   expect_true(all(c("--model", "gpt-5.4") %in% captured$args))
   expect_true(all(c("--cwd", normalizePath(proj_dir)) %in% captured$args))
   expect_true("--" %in% captured$args)
+})
+
+test_that("acp_exec enforces --no-fs and --no-terminal under deny-all even with explicit cwd", {
+  proj_dir <- withr::local_tempdir()
+  captured <- NULL
+  ndjson <- '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}'
+
+  testthat::local_mocked_bindings(
+    acpx_run = function(args, cwd = NULL, stdin = NULL, timeout = NULL, env = NULL, call = rlang::caller_env()) {
+      captured <<- list(args = args, cwd = cwd)
+      list(stdout = ndjson, stderr = "", status = 0L)
+    }
+  )
+
+  acp_exec("check", agent = "codex", cwd = proj_dir, permissions = "deny-all")
+  expect_true("--deny-all" %in% captured$args)
+  expect_true("--no-fs" %in% captured$args)
+  expect_true("--no-terminal" %in% captured$args)
+
+  acp_exec("check", agent = I(c("node", "fake-agent.mjs")))
+  expect_true("custom" %in% captured$args)
 })
 
 test_that("acp_exec rejects NA_character_ and infinite timeout", {

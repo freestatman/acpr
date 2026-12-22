@@ -1,39 +1,15 @@
-#' Live web-portal authentication session
-#'
-#' An `R6` class returned by [acp_auth_start()] that encapsulates a running
-#' vendor CLI web-portal login process (`codex login --device-auth` or
-#' `agy acp --login`), tracks its status, and cleans up the child process
-#' automatically on garbage collection.
-#'
-#' @export
+# Internal R6 class encapsulating a running vendor CLI web-portal login process.
 AcpAuthSession <- R6::R6Class(
   "AcpAuthSession",
   public = list(
-    #' @field agent Canonical agent name (`"codex"` or `"antigravity"`).
     agent = NULL,
-    #' @field profile Isolated profile directory path, or `NULL` for host default.
     profile = NULL,
-    #' @field flow Login flow type (`"device_code"` or `"oauth_code"`).
     flow = NULL,
-    #' @field url Web portal URL to open in a browser.
     url = NULL,
-    #' @field user_code One-time device code (Codex) or `NULL`.
     user_code = NULL,
-    #' @field needs_code_paste Logical; `TRUE` when the user must paste an OAuth
-    #'   code or callback URL back via `$submit()`.
     needs_code_paste = FALSE,
-    #' @field output Initial stdout/stderr captured while starting login.
     output = "",
 
-    #' @description Create a new `AcpAuthSession` handle.
-    #' @param agent Canonical agent name.
-    #' @param profile Profile directory path or `NULL`.
-    #' @param flow Flow type (`"device_code"` or `"oauth_code"`).
-    #' @param url Web portal URL.
-    #' @param user_code Device code or `NULL`.
-    #' @param needs_code_paste Logical flag.
-    #' @param proc Supervised `processx::process` handle.
-    #' @param output Initial captured CLI output.
     initialize = function(agent,
                           profile,
                           flow,
@@ -54,17 +30,12 @@ AcpAuthSession <- R6::R6Class(
       private$cancelled <- FALSE
     },
 
-    #' @description Check whether the backing login process is still running.
-    #' @return Logical scalar.
     is_alive = function() {
       !is.null(private$proc) &&
         inherits(private$proc, "process") &&
         isTRUE(tryCatch(private$proc$is_alive(), error = function(e) FALSE))
     },
 
-    #' @description Poll login completion without blocking.
-    #' @return A list with `status` (`"pending"`, `"authenticated"`,
-    #'   `"cancelled"`, or `"failed"`) and `message`.
     poll = function() {
       if (!is.null(private$settled)) {
         return(private$settled)
@@ -94,10 +65,6 @@ AcpAuthSession <- R6::R6Class(
       res
     },
 
-    #' @description Submit an authorization code or callback URL via stdin.
-    #' @param code Non-empty character scalar code or callback URL.
-    #' @param timeout Seconds to wait for the CLI to finish exchanging the code.
-    #' @return A list with `status` and `message`.
     submit = function(code, timeout = 15) {
       if (!is.character(code) || length(code) != 1L || is.na(code) || !nzchar(trimws(code))) {
         acpr_abort("{.arg code} must be a non-empty authorization code or callback URL.", class = "acpr_error_usage")
@@ -135,9 +102,6 @@ AcpAuthSession <- R6::R6Class(
       res
     },
 
-    #' @description Cancel the login flow and terminate the child process.
-    #' @return `TRUE` if a running process was terminated, `FALSE` otherwise,
-    #'   invisibly.
     cancel = function() {
       was_alive <- self$is_alive()
       if (was_alive) {
@@ -148,8 +112,6 @@ AcpAuthSession <- R6::R6Class(
       invisible(was_alive)
     },
 
-    #' @description Print a concise summary of this auth session.
-    #' @param ... Ignored.
     print = function(...) {
       state <- if (!is.null(private$settled)) {
         private$settled$status
@@ -179,42 +141,9 @@ AcpAuthSession <- R6::R6Class(
   )
 )
 
-#' Per-user isolated authentication profiles and web-portal sign-in
-#'
-#' These functions support isolating agent credentials per user or per Shiny
-#' session (so each user brings and authenticates their own subscription without
-#' sharing tokens with the host or other users) and driving the vendor CLI's
-#' official web-portal sign-in flow (such as `codex login --device-auth` and
-#' `agy acp --login`).
-#'
-#' @param id Optional character identifier for the profile directory. When
-#'   `NULL`, a fresh temporary directory is created.
-#' @param agent Agent name (`"codex"` or `"antigravity"` / `"agy"`).
-#' @param profile Optional path to an isolated credential profile directory (for
-#'   example from `acp_profile_dir()`). `NULL` uses the host user's default CLI
-#'   profile.
-#' @param auth An [AcpAuthSession] R6 object returned by `acp_auth_start()`.
-#' @param code Authorization code or full callback URL pasted by the user for
-#'   OAuth code flows (such as Antigravity).
-#' @param timeout Timeout in seconds to wait for initial login URL output or
-#'   status probe.
-#'
-#' @return
-#' - `acp_profile_dir()` returns the normalized path to the profile directory.
-#' - `acp_profile_env()` returns a named character vector of environment
-#'   variables that isolate `agent` to `profile`.
-#' - `acp_auth_status()` returns a list with `authenticated` (logical), `agent`,
-#'   `profile`, and `detail`.
-#' - `acp_auth_start()` returns an [AcpAuthSession] R6 object with fields `url`,
-#'   `user_code`, `flow`, `needs_code_paste`, `agent`, `profile`, and methods
-#'   `$poll()`, `$submit()`, and `$cancel()`.
-#' - `acp_auth_poll()` and `acp_auth_submit()` return a list with `status`
-#'   (`"pending"`, `"authenticated"`, `"cancelled"`, or `"failed"`) and
-#'   `message`.
-#' - `acp_auth_cancel()` and `acp_auth_logout()` return `TRUE`/`FALSE`
-#'   invisibly.
-#' @name acp_auth
-#' @export
+# Internal helpers for isolated authentication profiles and web-portal sign-in.
+acp_profile_marker <- ".acpr-profile"
+
 acp_profile_dir <- function(id = NULL) {
   if (is.null(id)) {
     dir <- tempfile("acpr-profile-")
@@ -226,11 +155,13 @@ acp_profile_dir <- function(id = NULL) {
     dir <- file.path(tools::R_user_dir("acpr", "cache"), "profiles", safe_id)
   }
   dir.create(dir, recursive = TRUE, showWarnings = FALSE, mode = "0700")
+  marker <- file.path(dir, acp_profile_marker)
+  if (!file.exists(marker)) {
+    writeLines("acpr-profile", marker)
+  }
   normalizePath(dir, mustWork = TRUE)
 }
 
-#' @rdname acp_auth
-#' @export
 acp_profile_env <- function(agent, profile = NULL) {
   if (is.null(profile)) {
     return(character())
@@ -238,8 +169,7 @@ acp_profile_env <- function(agent, profile = NULL) {
   if (!is.character(profile) || length(profile) != 1L || is.na(profile) || !nzchar(profile)) {
     acpr_abort("{.arg profile} must be `NULL` or a non-empty directory path.", class = "acpr_error_usage")
   }
-  dir.create(profile, recursive = TRUE, showWarnings = FALSE, mode = "0700")
-  profile <- normalizePath(profile, mustWork = TRUE)
+  profile <- normalizePath(profile, mustWork = FALSE)
   norm <- acp_normalize_agent(agent)
 
   if (identical(norm, "codex")) {
@@ -337,8 +267,6 @@ acp_probe_antigravity_auth <- function(agy_bin, env, timeout = 10) {
   list(authenticated = FALSE, detail = "Timed out checking Antigravity authentication status.")
 }
 
-#' @rdname acp_auth
-#' @export
 acp_auth_status <- function(agent, profile = NULL, timeout = 10) {
   norm <- acp_normalize_agent(agent)
   if (!is.character(norm) || length(norm) != 1L || is.na(norm) || !nzchar(norm)) {
@@ -396,8 +324,6 @@ acp_auth_status <- function(agent, profile = NULL, timeout = 10) {
   )
 }
 
-#' @rdname acp_auth
-#' @export
 acp_auth_start <- function(agent, profile = NULL, timeout = 10) {
   norm <- acp_normalize_agent(agent)
   if (!norm %in% c("codex", "antigravity")) {
@@ -497,8 +423,6 @@ acp_auth_start <- function(agent, profile = NULL, timeout = 10) {
   )
 }
 
-#' @rdname acp_auth
-#' @export
 acp_auth_submit <- function(auth, code, timeout = 15) {
   if (!inherits(auth, "AcpAuthSession")) {
     acpr_abort("{.arg auth} must be an {.cls AcpAuthSession} from {.fn acp_auth_start}.", class = "acpr_error_usage")
@@ -506,8 +430,6 @@ acp_auth_submit <- function(auth, code, timeout = 15) {
   auth$submit(code = code, timeout = timeout)
 }
 
-#' @rdname acp_auth
-#' @export
 acp_auth_poll <- function(auth) {
   if (!inherits(auth, "AcpAuthSession")) {
     acpr_abort("{.arg auth} must be an {.cls AcpAuthSession} from {.fn acp_auth_start}.", class = "acpr_error_usage")
@@ -515,8 +437,6 @@ acp_auth_poll <- function(auth) {
   auth$poll()
 }
 
-#' @rdname acp_auth
-#' @export
 acp_auth_cancel <- function(auth) {
   if (!inherits(auth, "AcpAuthSession")) {
     return(invisible(FALSE))
@@ -524,14 +444,12 @@ acp_auth_cancel <- function(auth) {
   auth$cancel()
 }
 
-#' @rdname acp_auth
-#' @export
 acp_auth_logout <- function(agent, profile = NULL) {
   if (is.null(profile)) {
     acpr_abort(
       c(
         "Refusing to clear the host user's default profile without an explicit {.arg profile} directory.",
-        i = "Pass an isolated {.arg profile} path, or run the agent CLI's logout command directly in a terminal."
+        i = "Pass an isolated {.arg profile} path created by {.fn acp_profile_dir}, or run the agent CLI's logout command directly in a terminal."
       ),
       class = "acpr_error_usage"
     )
@@ -539,9 +457,18 @@ acp_auth_logout <- function(agent, profile = NULL) {
   if (!is.character(profile) || length(profile) != 1L || is.na(profile) || !nzchar(profile)) {
     acpr_abort("{.arg profile} must be a non-empty directory path.", class = "acpr_error_usage")
   }
-  if (dir.exists(profile)) {
-    unlink(profile, recursive = TRUE)
-    return(invisible(TRUE))
+  if (!dir.exists(profile)) {
+    return(invisible(FALSE))
   }
-  invisible(FALSE)
+  if (!file.exists(file.path(profile, acp_profile_marker))) {
+    acpr_abort(
+      c(
+        "Refusing to remove {.path {profile}} because it does not look like an {.pkg acpr} profile directory.",
+        i = "Only directories created by {.fn acp_profile_dir} (containing {.file {acp_profile_marker}}) can be removed by {.fn acp_auth_logout}."
+      ),
+      class = "acpr_error_usage"
+    )
+  }
+  unlink(profile, recursive = TRUE)
+  invisible(TRUE)
 }

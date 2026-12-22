@@ -20,3 +20,8 @@ The path to the installed \code{acpx} executable, invisibly.
 Installs the tested version of the \code{acpx} CLI into \code{acpr}'s user data
 directory using \code{npm}. Requires Node.js >= 22.13.0 and \code{npm} on \code{PATH}.
 }
+\examples{
+\dontrun{
+acp_install()
+}
+}

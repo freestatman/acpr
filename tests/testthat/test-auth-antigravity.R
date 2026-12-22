@@ -69,12 +69,23 @@ test_that("acp_parse_auth_output extracts Codex device-code URL/code and Antigra
   expect_null(parsed_agy$user_code)
 })
 
-test_that("acp_auth_logout refuses host default profile and removes isolated profile", {
+test_that("acp_auth_logout refuses host default and non-profile directories, and removes isolated profile", {
   expect_error(acp_auth_logout("codex", profile = NULL), class = "acpr_error_usage")
+
+  arbitrary_dir <- withr::local_tempdir()
+  expect_error(acp_auth_logout("codex", profile = arbitrary_dir), class = "acpr_error_usage")
+  expect_true(dir.exists(arbitrary_dir))
+
   p <- acp_profile_dir()
   expect_true(dir.exists(p))
   expect_true(acp_auth_logout("codex", profile = p))
   expect_false(dir.exists(p))
+
+  # acp_profile_env does not create directories as a side effect
+  missing_dir <- file.path(withr::local_tempdir(), "does-not-exist")
+  env <- acp_profile_env("codex", missing_dir)
+  expect_false(dir.exists(missing_dir))
+  expect_true("CODEX_HOME" %in% names(env))
 })
 
 test_that("acp_auth_start rejects unsupported agents cleanly", {

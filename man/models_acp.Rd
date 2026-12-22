@@ -4,16 +4,17 @@
 \alias{models_acp}
 \title{List models advertised by an \code{acpx} agent}
 \usage{
-models_acp(agent = "claude", cwd = ".", profile = NULL)
+models_acp(agent = "claude", ..., cwd = NULL)
 }
 \arguments{
 \item{agent}{Agent name (for example \code{"codex"}, \code{"antigravity"}, \code{"claude"},
-\code{"gemini"}).}
+\code{"gemini"}), or an \code{AsIs} custom command (via \code{I("...")} or
+\code{I(c("node", ...))}).}
 
-\item{cwd}{Optional working directory for inspection. Defaults to \code{"."}.}
+\item{...}{Must be empty; reserved for future extensions.}
 
-\item{profile}{Optional path to an isolated per-user credential profile
-directory (for example from \code{\link[=acp_profile_dir]{acp_profile_dir()}}).}
+\item{cwd}{Optional working directory for inspection. \code{NULL} (default) uses
+a temporary empty directory.}
 }
 \value{
 A \code{data.frame} with columns \code{id} and \code{name}.
@@ -21,4 +22,11 @@ A \code{data.frame} with columns \code{id} and \code{name}.
 \description{
 Queries the agent's ACP adapter through the local \code{acpr} bridge and returns
 the models it advertises.
+}
+\examples{
+\dontrun{
+if (acp_available("codex")) {
+  models_acp("codex")
+}
+}
 }

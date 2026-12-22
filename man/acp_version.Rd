@@ -12,3 +12,8 @@ A character scalar version string.
 \description{
 Returns the version reported by the resolved \code{acpx} executable.
 }
+\examples{
+if (acp_available()) {
+  acp_version()
+}
+}

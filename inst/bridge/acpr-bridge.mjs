@@ -3,7 +3,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import path from "node:path";
 import fs from "node:fs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ACPX_RUNTIME_PATH = process.env.ACPR_ACPX_RUNTIME;
 const CONTROL_TOKEN = process.env.ACPR_BRIDGE_TOKEN || crypto.randomBytes(24).toString("hex");
@@ -138,6 +138,7 @@ function createConversationRuntime(cfg) {
   const runtimeOpts = {
     cwd: cfg.cwd,
     sessionStore,
+    mcpServers: () => cfg.mcpServers,
     agentRegistry,
     permissionMode: cfg.permissions || "deny-all",
     nonInteractivePermissions: "deny",
@@ -156,6 +157,7 @@ function createConversationRuntime(cfg) {
 }
 
 async function closeConversation(conv) {
+  conv.pending?.cancel();
   conversationsById.delete(conv.id);
   conversationsByToken.delete(conv.token);
   if (conv.handle && conv.runtime) {
@@ -191,6 +193,7 @@ async function handleCreateConversation(req, res) {
   const token = crypto.randomBytes(24).toString("hex");
 
   const cfg = {
+    mcpServers: [],
     agent: body.agent || "claude",
     agentCommand: body.agentCommand || null,
     agentEnv: body.agentEnv && typeof body.agentEnv === "object" ? body.agentEnv : null,
@@ -217,7 +220,7 @@ async function handleCreateConversation(req, res) {
     handle: null,
     sessionCounter: 0,
     turnHashes: [],
-    currentModel: cfg.model
+    currentModel: null
   };
 
   conversationsById.set(id, conv);
@@ -229,17 +232,40 @@ async function handleCreateConversation(req, res) {
 async function handleChatCompletions(req, res, conv) {
   const body = await readJsonBody(req);
 
-  if (Array.isArray(body.tools) && body.tools.length > 0) {
-    sendJson(res, 400, {
-      error: {
-        message: "Tool calling (register_tool()) is not yet supported by acpr.",
-        type: "acpr_error_unsupported",
-        code: "acpr_unsupported_tools"
-      }
-    });
+  const messages = body.messages || [];
+  const last = messages.at(-1);
+  if (last?.role === "tool") {
+    if (!conv.pending || last.tool_call_id !== conv.pending.id) {
+      return sendJson(res, 400, { error: { message: "Unexpected tool result" } });
+    }
+    conv.pending.resume(res, body);
     return;
   }
+  if (conv.busy) {
+    return sendJson(res, 409, { error: { message: "A turn is already in progress" } });
+  }
+  conv.busy = true;
+  try {
+    await runChatTurn(conv, body, res);
+  } finally {
+    conv.pending?.cancel();
+    conv.callTool = null;
+    conv.busy = false;
+  }
+}
 
+function historyMessages(messages) {
+  return messages.flatMap(m => {
+    const text = normalizeMessageContent(m.content);
+    if (m.role === "tool") return [{ role: "user", text: "Tool result: " + text }];
+    if (m.role === "assistant" && m.tool_calls?.length) {
+      return [{ role: "assistant", text: text + JSON.stringify(m.tool_calls) }];
+    }
+    return ["user", "assistant"].includes(m.role) ? [{ role: m.role, text }] : [];
+  });
+}
+
+async function runChatTurn(conv, body, res) {
   if (body.response_format && body.response_format.type && body.response_format.type !== "text") {
     sendJson(res, 400, {
       error: {
@@ -253,15 +279,13 @@ async function handleChatCompletions(req, res, conv) {
 
   const rawMessages = Array.isArray(body.messages) ? body.messages : [];
   const systemParts = [];
-  const nonSystem = [];
+  const nonSystem = historyMessages(rawMessages);
 
   for (const m of rawMessages) {
     const role = m?.role || "";
     const text = normalizeMessageContent(m?.content);
     if (role === "system" || role === "developer") {
       if (text) systemParts.push(text);
-    } else if (role === "user" || role === "assistant") {
-      nonSystem.push({ role, text });
     }
   }
   const systemPrompt = systemParts.length > 0
@@ -283,7 +307,14 @@ async function handleChatCompletions(req, res, conv) {
   const latestUser = nonSystem[nonSystem.length - 1];
   const priorHashes = priorMessages.map((m) => hashMessage(m.role, m.text));
 
+  const tools = (body.tools || []).map(({ function: fn }) => ({
+    name: fn.name, description: fn.description,
+    inputSchema: fn.parameters || { type: "object", properties: {} }
+  }));
+  const toolKey = JSON.stringify(tools);
   const isPrefixMatch =
+    conv.systemPrompt === systemPrompt &&
+    conv.toolKey === toolKey &&
     conv.handle !== null &&
     priorHashes.length === conv.turnHashes.length &&
     priorHashes.every((h, idx) => h === conv.turnHashes[idx]);
@@ -302,8 +333,19 @@ async function handleChatCompletions(req, res, conv) {
         // ignore close failure on fork
       }
       conv.handle = null;
+      conv.currentModel = null;
     }
 
+    conv.systemPrompt = systemPrompt;
+    conv.toolKey = toolKey;
+    conv.tools = tools;
+    conv.mcpToken = crypto.randomBytes(24).toString("hex");
+    conv.cfg.mcpServers = tools.length ? [{
+      name: "ellmer", command: process.execPath,
+      args: [fileURLToPath(new URL("./ellmer-mcp.mjs", import.meta.url)),
+        `http://${HOST}:${server.address().port}/mcp/${conv.id}`],
+      env: [{ name: "ACPR_MCP_TOKEN", value: conv.mcpToken }]
+    }] : [];
     conv.sessionCounter += 1;
     const sessionKey = `acpr-${conv.id}-${conv.sessionCounter}`;
     const isClaude = conv.agentName === "claude";
@@ -341,8 +383,8 @@ async function handleChatCompletions(req, res, conv) {
     conv.currentModel = requestedModel;
   }
 
-  const stream = Boolean(body.stream);
-  const completionId = `chatcmpl-${crypto.randomUUID()}`;
+  let stream = Boolean(body.stream);
+  let completionId = `chatcmpl-${crypto.randomUUID()}`;
   const created = Math.floor(Date.now() / 1000);
   const modelName = requestedModel || conv.cfg.agent;
 
@@ -350,13 +392,15 @@ async function handleChatCompletions(req, res, conv) {
   let thinkingText = "";
   let firstChunk = true;
 
-  if (stream) {
+  const startResponse = () => {
+    if (!stream) return;
     res.writeHead(200, {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
       Connection: "keep-alive"
     });
-  }
+  };
+  startResponse();
 
   const writeSseDelta = (delta, finishReason = null) => {
     const chunk = {
@@ -375,6 +419,54 @@ async function handleChatCompletions(req, res, conv) {
     res.write(`data: ${JSON.stringify(chunk)}\n\n`);
   };
 
+  // A single ACP turn can span multiple ellmer HTTP requests. Pause the
+  // MCP reply while ellmer evaluates the registered function in R.
+  let history = [...priorHashes, hashMessage("user", latestUser.text)];
+  conv.callTool = (params, reply) => {
+    if (!conversationsById.has(conv.id) || conv.pending || res.destroyed || res.writableEnded ||
+        !tools.some(tool => tool.name === params?.name)) {
+      return reply({ error: { code: -32602, message: "Unknown tool or busy turn" } });
+    }
+    const id = "call_" + crypto.randomUUID();
+    const call = { id, type: "function", function: {
+      name: params.name, arguments: JSON.stringify(params.arguments ?? {})
+    } };
+    const timer = setTimeout(() => conv.pending?.cancel(), Math.min(conv.cfg.timeoutMs || 120000, 2147483647));
+    conv.pending = {
+      id,
+      cancel() {
+        clearTimeout(timer);
+        conv.pending = null;
+        reply({ error: { code: -32603, message: "Tool call cancelled" } });
+      },
+      resume(next, request) {
+        clearTimeout(timer);
+        conv.pending = null;
+        res = next;
+        stream = Boolean(request.stream);
+        completionId = "chatcmpl-" + crypto.randomUUID();
+        assistantText = thinkingText = "";
+        firstChunk = true;
+        history = historyMessages(request.messages).map(m => hashMessage(m.role, m.text));
+        startResponse();
+        const text = normalizeMessageContent(request.messages.at(-1).content);
+        reply({ result: { content: [{ type: "text", text }] } });
+      }
+    };
+    if (stream) {
+      writeSseDelta({ ...(firstChunk ? { role: "assistant" } : {}),
+        tool_calls: [{ index: 0, ...call }] });
+      writeSseDelta({}, "tool_calls");
+      res.end("data: [DONE]\n\n");
+    } else {
+      sendJson(res, 200, {
+        id: completionId, object: "chat.completion", created, model: modelName,
+        choices: [{ index: 0, finish_reason: "tool_calls",
+          message: { role: "assistant", content: assistantText || null, tool_calls: [call] } }]
+      });
+    }
+  };
+
   try {
     const events = conv.runtime.runTurn({
       handle: conv.handle,
@@ -385,6 +477,7 @@ async function handleChatCompletions(req, res, conv) {
     });
 
     for await (const ev of events) {
+      if (res.writableEnded) continue;
       if (ev.type === "text_delta" && typeof ev.text === "string" && ev.text.length > 0) {
         if (ev.stream === "thought") {
           thinkingText += ev.text;
@@ -420,9 +513,9 @@ async function handleChatCompletions(req, res, conv) {
       }
     }
 
+    if (res.writableEnded) return;
     conv.turnHashes = [
-      ...priorHashes,
-      hashMessage("user", latestUser.text),
+      ...history,
       hashMessage("assistant", assistantText)
     ];
 
@@ -456,6 +549,7 @@ async function handleChatCompletions(req, res, conv) {
       });
     }
   } catch (err) {
+    if (res.writableEnded) return;
     if (stream) {
       res.write(
         `data: ${JSON.stringify({
@@ -493,7 +587,16 @@ async function handleModels(req, res, url) {
     const registry = createAgentRegistry();
     let cmdArgv;
     if (agentCommand) {
-      cmdArgv = agentCommand.split(/\s+/).filter(Boolean);
+      let parsedCmd = null;
+      try {
+        const maybe = JSON.parse(agentCommand);
+        if (Array.isArray(maybe) && maybe.length > 0 && maybe.every((x) => typeof x === "string" && x.length > 0)) {
+          parsedCmd = maybe;
+        }
+      } catch {
+        // fall back to whitespace split for plain string commands
+      }
+      cmdArgv = parsedCmd || agentCommand.split(/\s+/).filter(Boolean);
     } else {
       const resolved = registry.resolve(agent);
       cmdArgv = Array.isArray(resolved) ? resolved : resolved.split(/\s+/).filter(Boolean);
@@ -533,6 +636,16 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || "/", `http://${HOST}`);
     const bearer = extractBearer(req);
+
+    if (req.method === "POST" && url.pathname.startsWith("/mcp/")) {
+      const conv = conversationsById.get(url.pathname.slice(5));
+      if (!conv || !safeEqual(bearer, conv.mcpToken)) return sendJson(res, 401, {});
+      const { method, params } = await readJsonBody(req);
+      const reply = payload => sendJson(res, 200, payload);
+      if (method === "tools/list") return reply({ result: { tools: conv.tools } });
+      if (method === "tools/call" && conv.callTool) return conv.callTool(params, reply);
+      return reply({ error: { code: -32601, message: "No active tool request" } });
+    }
 
     if (req.method === "GET" && url.pathname === "/health") {
       if (!safeEqual(bearer, CONTROL_TOKEN)) {
