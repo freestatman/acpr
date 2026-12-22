@@ -83,7 +83,7 @@
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">acpr</span><span class="fu">::</span><span class="fu"><a href="reference/acp_install.html">acp_install</a></span><span class="op">(</span><span class="op">)</span>   <span class="co"># installs the tested version of acpx for acpr</span></span>
 <span><span class="fu">acpr</span><span class="fu">::</span><span class="fu"><a href="reference/acp_sitrep.html">acp_sitrep</a></span><span class="op">(</span><span class="op">)</span>    <span class="co"># checks Node.js, acpx, and installed agent CLIs</span></span></code></pre></div>
-<p>See <code><a href="reference/acp_bridge.html">?acp_bridge</a></code> if you prefer to point <code>acpr</code> at an existing <code>acpx</code> installation.</p>
+<p>See <code><a href="reference/acp_bridge.html">?acpr::acp_bridge</a></code> if you prefer to point <code>acpr</code> at an existing <code>acpx</code> installation.</p>
 </div>
 <div class="section level2">
 <h2 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a>
@@ -114,13 +114,13 @@
 <span><span class="va">chat</span><span class="op">$</span><span class="fu">chat</span><span class="op">(</span><span class="st">"Use double_it to double 21."</span><span class="op">)</span></span>
 <span><span class="va">chat</span><span class="op">$</span><span class="fu">set_tools</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>  <span class="co"># Remove all registered tools</span></span>
 <span><span class="fu">acpr</span><span class="fu">::</span><span class="fu"><a href="reference/chat_acp.html">acp_chat_close</a></span><span class="op">(</span><span class="va">chat</span><span class="op">)</span></span></code></pre></div>
-<p><strong>Only register functions you trust the agent to run.</strong> Even with <code>permissions = "deny-all"</code>, registered R tools have your R session’s access and their results go back to the agent. Validate inputs and limit returned data. Agent configuration may prevent MCP use. The bridge handles one call at a time. Changing the tool definitions starts a new ACP session with the chat transcript. For structured output, use <code><a href="reference/acp_structured.html">acp_structured()</a></code> instead of <code>chat$chat_structured()</code>.</p>
+<p><strong>Only register functions you trust the agent to run.</strong> Even with <code>permissions = "deny-all"</code>, registered R tools have your R session’s access and their results go back to the agent. Validate inputs and limit returned data. Agent configuration may prevent MCP use. The bridge handles one call at a time. Changing the advertised tool definitions starts a new ACP session with the chat transcript on the next turn. Use text inputs only. The bridge can omit images and other attachments. For structured output, use <code><a href="reference/acp_structured.html">acp_structured()</a></code> instead of <code>chat$chat_structured()</code>.</p>
 </div>
 <div class="section level3">
 <h3 id="use-with-shinychat">Use with <code>shinychat</code>
 <a class="anchor" aria-label="anchor" href="#use-with-shinychat"></a>
 </h3>
-<p>Because <code><a href="reference/chat_acp.html">chat_acp()</a></code> returns a standard <code><a href="https://ellmer.tidyverse.org/reference/Chat.html" class="external-link">ellmer::Chat</a></code>, it plugs straight into <code>shinychat</code>:</p>
+<p>Install the optional app dependencies with <code>install.packages(c("shiny", "shinychat", "bslib"))</code>. Then pass the chat directly to <code><a href="https://posit-dev.github.io/shinychat/r/reference/chat_app.html" class="external-link">chat_server()</a></code>:</p>
 <div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://shiny.posit.co/" class="external-link">shiny</a></span><span class="op">)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://posit-dev.github.io/shinychat/r/" class="external-link">shinychat</a></span><span class="op">)</span></span>
@@ -140,6 +140,8 @@
 <span></span>
 <span><span class="co"># Playground: switch agents/models/permissions, structured output, events, environment</span></span>
 <span><span class="fu">shiny</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/shiny/man/runApp.html" class="external-link">runApp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"examples/playground"</span>, package <span class="op">=</span> <span class="st">"acpr"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<p>To try an R tool in the playground, select <strong>Enable double_it R tool</strong> and <strong>Connect / apply settings</strong>. Click <strong>Insert example prompt</strong> and send it. If the agent calls the tool, expand <strong>Used double_it</strong> to inspect the arguments and result. The <strong>Last R call</strong> line confirms execution in R. The separate <strong>Show native agent activity in chat</strong> setting controls the agent’s own tools.</p>
+<p>If an older bridge rejects tool registration after an upgrade, restart the R process hosting the app and launch it again. Refreshing the browser alone keeps the same bridge.</p>
 </div>
 <div class="section level3">
 <h3 id="one-shot-prompts-events-and-structured-output">One-shot prompts, events, and structured output<a class="anchor" aria-label="anchor" href="#one-shot-prompts-events-and-structured-output"></a>
@@ -170,7 +172,7 @@
 <p>The agents behind <code>acpx</code> are coding agents capable of reading files and executing shell commands. By default, <code>acpr</code> runs them in <strong>plain chat</strong> mode: inside an empty temporary directory (<code>cwd = NULL</code>), with client filesystem and terminal callbacks disabled and <code>permissions = "deny-all"</code>.</p>
 <p>Grant workspace access only when you need it, and only explicitly:</p>
 <div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="co"># Allow the agent to read (but not modify) the current project</span></span>
+<code class="sourceCode R"><span><span class="co"># Approve ACP read requests in the current project</span></span>
 <span><span class="va">chat</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/chat_acp.html">chat_acp</a></span><span class="op">(</span><span class="st">"claude"</span>, cwd <span class="op">=</span> <span class="st">"."</span>, permissions <span class="op">=</span> <span class="st">"approve-reads"</span><span class="op">)</span></span></code></pre></div>
 <p><strong>Important:</strong> Permission modes (<code>"deny-all"</code>, <code>"approve-reads"</code>, <code>"approve-all"</code>) are ACP protocol policies, <strong>not</strong> an OS sandbox—an agent adapter may still invoke its own native tools according to its local configuration. See <code><a href="reference/chat_acp.html">?chat_acp</a></code> and <a href="VISION.html">VISION.md</a> for details.</p>
 </div>
@@ -183,7 +185,7 @@
 <li>
 <strong>Best-effort (Tier 2):</strong> Other agents <a href="https://acpx.sh/" class="external-link">acpx supports</a> (such as Cursor, OpenClaw, Kiro, Kilo Code, and Mux).</li>
 </ul>
-<p>Run <code><a href="reference/acp_agents.html">acp_agents()</a></code> to list all known agents and check which CLIs are on your <code>PATH</code>.</p>
+<p>Run <code><a href="reference/acp_agents.html">acp_agents()</a></code> to list the agents in the package registry and check which CLIs are on your <code>PATH</code>.</p>
 </div>
 <div class="section level2">
 <h2 id="usage-note--subscription-terms-of-service">Usage note &amp; subscription Terms of Service<a class="anchor" aria-label="anchor" href="#usage-note--subscription-terms-of-service"></a>

@@ -126,6 +126,13 @@ or an <code>AsIs</code> custom command.</p></dd>
     <h2>Value</h2>
     <p>A validated R object parsed from the agent's JSON response.</p>
     </div>
+    <div id="details">
+    <h2>Details</h2>
+    <p>Validation covers primitive types, string enums, array items, object
+properties, required fields and <code>additionalProperties = FALSE</code>. Optional
+object fields may be null. Other JSON Schema constraints, such as numeric
+bounds and string patterns, are not enforced.</p>
+    </div>
 
     <div id="ref-examples">
     <h2>Examples</h2>

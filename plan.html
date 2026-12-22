@@ -48,7 +48,8 @@
 
 <div id="acpr---full-plan" class="section level1">
 
-<p>Status: draft for alignment, 2026-11-25. Companion documents: <a href="VISION.html">VISION.md</a> (acceptance policy), <a href="README.html">README.md</a> (user-facing pitch).</p>
+<p>Release reference for 0.1.0. The original brief and phased roadmap describe goals. Sections 5, 6 and 8 describe current behavior, exports and test coverage.</p>
+<p>Companion documents: <a href="VISION.html">VISION.md</a> (acceptance policy), <a href="README.html">README.md</a> (user-facing pitch).</p>
 <div class="section level2">
 <h2 id="id_0-original-brief-verbatim">0. Original brief (verbatim)<a class="anchor" aria-label="anchor" href="#id_0-original-brief-verbatim"></a></h2>
 <blockquote>
@@ -57,7 +58,7 @@
 </div>
 <div class="section level2">
 <h2 id="id_1-problem-and-goal">1. Problem and goal<a class="anchor" aria-label="anchor" href="#id_1-problem-and-goal"></a></h2>
-<p>Many R users already pay for an AI subscription (Claude Pro/Max, ChatGPT Plus/Pro through Codex, Gemini, GitHub Copilot, and others). ellmer, shinychat, querychat and btw only talk to metered HTTP APIs, so using them means buying a separate API key and paying per token. Those subscriptions are reachable from vendor CLIs, and <a href="https://acpx.sh/" class="external-link">acpx</a> gives one structured, headless interface to about 30 of those CLIs over the Agent Client Protocol (ACP).</p>
+<p>Many R users already pay for an AI subscription (Claude Pro/Max, ChatGPT Plus/Pro through Codex, Gemini, GitHub Copilot, and others). Developers with a locally authenticated CLI may want to use that subscription in an R chat without configuring a separate metered API key.</p>
 <p><strong>Goal:</strong> an R user runs <code>chat &lt;- acpr::chat_acp("claude")</code> and gets a real <code><a href="https://ellmer.tidyverse.org/reference/Chat.html" class="external-link">ellmer::Chat</a></code>, backed by their own subscription, that works unchanged in the console, in shinychat, and anywhere else ellmer works.</p>
 </div>
 <div class="section level2">
@@ -80,16 +81,16 @@
 <td>Plain chat: temp working dir, client fs/terminal capabilities off, <code>deny-all</code>. Agent powers are opt-in.</td>
 </tr><tr><td>D5</td>
 <td>Tier-1 agents</td>
-<td>Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, Pi. Others (Cursor, etc.) best-effort.</td>
+<td>Antigravity, Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, Pi. Others (Cursor, etc.) best-effort.</td>
 </tr><tr><td>D6</td>
 <td>Distribution</td>
-<td>GitHub only (no CRAN / r-universe plan).</td>
+<td>GitHub installation documented in README.</td>
 </tr></tbody></table></div>
 <div class="section level2">
 <h2 id="id_3-facts-the-design-rests-on">3. Facts the design rests on<a class="anchor" aria-label="anchor" href="#id_3-facts-the-design-rests-on"></a></h2>
 <div class="section level3">
 <h3 id="id_31-acpx">3.1 acpx<a class="anchor" aria-label="anchor" href="#id_31-acpx"></a></h3>
-<ul><li>Headless ACP client, <code>npm install -g acpx</code>, Node &gt;= 22.13, pre-1.0 (0.22.0 today; interfaces “evolving”).</li>
+<ul><li>Headless ACP client, <code>npm install -g acpx</code>, Node &gt;= 22.13, pre-1.0 (0.22.0 pinned; interfaces “evolving”).</li>
 <li>One command shape for every agent: <code>acpx [global] &lt;agent&gt; [prompt|exec|sessions|status|cancel|set|set-mode]</code>.</li>
 <li>Persistent, cwd-scoped, optionally named sessions under <code>~/.acpx/</code>; <code>exec</code> is stateless; a queue owner keeps the adapter warm for a TTL (default 300 s).</li>
 <li>Output: <code>text</code> (unstable), <code>json</code> (raw ACP JSON-RPC NDJSON, no envelope, documented as stable shape), <code>--json-strict</code>, <code>quiet</code>.</li>
@@ -102,16 +103,7 @@
 </ul></div>
 <div class="section level3">
 <h3 id="id_32-ellmer--shinychat">3.2 ellmer / shinychat<a class="anchor" aria-label="anchor" href="#id_32-ellmer--shinychat"></a></h3>
-<ul><li>
-<code><a href="https://ellmer.tidyverse.org/reference/Chat.html" class="external-link">ellmer::Chat</a></code> is R6. Every provider goes through <code>chat_perform()</code>, which always builds an httr2 request (<code>chat_request()</code>), then <code>req_perform()</code> or SSE streaming. <code>chat_perform()</code> is a plain internal function, not an S7 generic, so a non-HTTP provider cannot plug in through public API today (related upstream discussion: tidyverse/ellmer#1173).</li>
-<li>
-<code><a href="https://posit-dev.github.io/shinychat/r/reference/chat_app.html" class="external-link">shinychat::chat_server()</a></code> calls <code>check_ellmer_chat()</code>, which requires <code>inherits(client, "Chat")</code>.</li>
-<li>
-<code>ellmer::chat_openai_compatible(base_url, credentials, model, api_headers, preserve_thinking, ...)</code> is exported and gives a fully featured Chat (sync, streaming, async, tools, structured output) against any OpenAI Chat Completions endpoint.</li>
-</ul></div>
-<div class="section level3">
-<h3 id="id_33-consequence">3.3 Consequence<a class="anchor" aria-label="anchor" href="#id_33-consequence"></a></h3>
-<p>The only way to return a genuine <code>Chat</code> without touching ellmer internals is to put an HTTP endpoint in front of acpx. Node is already required by acpx, and R’s httpuv cannot stream SSE bodies, so the bridge is a small Node program shipped in <code>inst/bridge/</code>.</p>
+<p>The bridge uses the exported <code><a href="https://ellmer.tidyverse.org/reference/chat_openai_compatible.html" class="external-link">ellmer::chat_openai_compatible()</a></code> constructor to return an R6 Chat. The local HTTP interface supports text responses and streaming. Available features depend on the bridge and agent. <code><a href="https://posit-dev.github.io/shinychat/r/reference/chat_app.html" class="external-link">shinychat::chat_server()</a></code> consumes this Chat directly.</p>
 </div>
 <div class="section level3">
 <h3 id="id_34-prior-art">3.4 Prior art<a class="anchor" aria-label="anchor" href="#id_34-prior-art"></a></h3>
@@ -136,7 +128,7 @@
 <td><code>shinychat::chat_server("chat", chat_acp("codex"))</code></td>
 </tr><tr><td>U3</td>
 <td>“Use querychat / btw with my subscription.”</td>
-<td>pass <code><a href="reference/chat_acp.html">chat_acp()</a></code> as the client</td>
+<td>Compatibility goal, unverified</td>
 </tr><tr><td>U4</td>
 <td>“Let the agent read my project to answer questions about it.”</td>
 <td><code>chat_acp("claude", cwd = ".", permissions = "approve-reads")</code></td>
@@ -144,7 +136,7 @@
 <td>“Script a one-shot agent run and get the text back.”</td>
 <td><code>acp_exec("summarise this repo", agent = "codex")</code></td>
 </tr><tr><td>U6</td>
-<td>“Is everything installed and logged in?”</td>
+<td>“Which CLIs are installed?”</td>
 <td><code><a href="reference/acp_sitrep.html">acp_sitrep()</a></code></td>
 </tr><tr><td>U7</td>
 <td>“Expose my R functions as tools the agent can call.”</td>
@@ -158,17 +150,17 @@
   B --&gt;|"acpx/runtime (pinned)"| X["acpx"]
   X --&gt; A["ACP adapter: claude-agent-acp, codex-acp, gemini --acp, copilot, opencode, qwen, pi"]
   A --&gt; V["Vendor CLI + user's subscription"]
-  L["acp_* functions (setup, sessions, exec)"] --&gt;|"processx, --format json"| X</code></pre>
+  L["acp_* functions (setup, diagnostics, exec)"] --&gt;|"processx, --format json"| X</code></pre>
 <div class="section level3">
 <h3 id="id_51-components">5.1 Components<a class="anchor" aria-label="anchor" href="#id_51-components"></a></h3>
 <ol style="list-style-type: decimal"><li>
 <strong>R core (<code>R/acpx-*.R</code>)</strong>: find, install and check acpx and Node; call the acpx CLI with processx; parse NDJSON into typed R events; map exit codes to classed conditions.</li>
 <li>
-<strong>Bridge (<code>inst/bridge/acpr-bridge.mjs</code>)</strong>: one long-lived Node process per R session, started lazily, bound to <code>127.0.0.1</code> on a random port, authenticated by a random token. Implements a subset of the OpenAI API: <code>POST /v1/chat/completions</code> (stream and non-stream), <code>GET /v1/models</code>, <code>GET /health</code>, <code>DELETE /v1/conversations/{id}</code>. Translates ACP <code>session/update</code> events into Chat Completions deltas.</li>
+<strong>Bridge (<code>inst/bridge/acpr-bridge.mjs</code>)</strong>: one long-lived Node process per R session, started lazily, bound to <code>127.0.0.1</code> on a random port, authenticated by a random token. Exposes OpenAI-compatible chat completions and model discovery. Local routes handle health checks, conversation creation and deletion, and MCP tool requests. Translates ACP <code>session/update</code> events into Chat Completions deltas.</li>
 <li>
 <strong>ellmer adapter (<code>R/chat-acp.R</code>)</strong>: <code><a href="reference/chat_acp.html">chat_acp()</a></code> registers a conversation with the bridge and returns <code>ellmer::chat_openai_compatible(base_url = &lt;bridge&gt;, credentials = &lt;per-conversation token&gt;, model = &lt;agent/model&gt;)</code>, plus validation of unsupported arguments.</li>
 <li>
-<strong>Shiny helpers (thin, <code>R/shiny.R</code>)</strong>: session-end cleanup and deployed-environment detection. acpr ships no UI; shinychat owns UI.</li>
+<strong>Shiny helpers (thin, <code>R/shiny.R</code>)</strong>: session-end cleanup and deployed-environment detection. The example apps use shinychat for chat UI.</li>
 </ol></div>
 <div class="section level3">
 <h3 id="id_52-conversation-mapping-stateless-ellmer-to-stateful-acp">5.2 Conversation mapping (stateless ellmer to stateful ACP)<a class="anchor" aria-label="anchor" href="#id_52-conversation-mapping-stateless-ellmer-to-stateful-acp"></a></h3>
@@ -178,7 +170,7 @@
 <ul><li>If the incoming messages extend the known prefix, send only the new user message to the existing ACP session.</li>
 <li>If they diverge (<code>set_turns()</code>, <code>$clone()</code>, edited history), open a fresh ACP session and seed it with a transcript of the prior turns, then send the new message.</li>
 </ul></li>
-<li>Idle conversations are closed after a TTL; <code>DELETE</code> on Shiny session end.</li>
+<li>Close a conversation with <code><a href="reference/chat_acp.html">acp_chat_close()</a></code>. Shiny session end and garbage collection also trigger cleanup. Changing the system prompt or advertised tools starts a new agent session on the next turn.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="id_53-feature-mapping">5.3 Feature mapping<a class="anchor" aria-label="anchor" href="#id_53-feature-mapping"></a></h3>
@@ -198,9 +190,8 @@
 </td>
 <td>Through acpx model selection; list from the adapter’s advertised catalog</td>
 <td></td>
-</tr><tr><td>
-<code>params</code> (temperature, etc.)</td>
-<td>Classed error: not supported by ACP agents. <code>reasoning_effort</code> maps to <code>--config-option</code> where advertised</td>
+</tr><tr><td>Sampling parameters</td>
+<td>No public mapping for temperature or reasoning effort</td>
 <td></td>
 </tr><tr><td>Thinking</td>
 <td>ACP <code>agent_thought_chunk</code> becomes <code>ContentThinking</code> (spike: <code>preserve_thinking</code>)</td>
@@ -210,26 +201,19 @@
 <td>Richer shinychat display</td>
 </tr><tr><td>
 <code>register_tool()</code> / ellmer tools</td>
-<td>Supported for agents accepting ACP-provided stdio MCP servers</td>
-<td>One call at a time</td>
+<td>Supported for agents accepting ACP-provided stdio MCP servers, one call at a time</td>
+<td></td>
 </tr><tr><td><code>chat_structured()</code></td>
-<td>Classed error</td>
-<td>Phase 4: schema-in-prompt + validation + retry</td>
+<td>Bridge rejects native structured requests. Use <code><a href="reference/acp_structured.html">acp_structured()</a></code> for prompting, validation and retries.</td>
+<td></td>
 </tr><tr><td>Images / PDFs</td>
-<td>Classed error unless the agent advertises image content</td>
+<td>Text only. Attachments can be omitted.</td>
 <td>Phase 3</td>
-</tr><tr><td><code>get_tokens()</code></td>
-<td>Filled when the adapter reports usage</td>
+</tr><tr><td>Usage and cost</td>
+<td>The bridge does not supply token usage or pricing.</td>
 <td></td>
-</tr><tr><td><code>get_cost()</code></td>
-<td>
-<code>NA</code>: subscription, not metered</td>
-<td></td>
-</tr><tr><td><code>parallel_chat()</code></td>
-<td>Works; warn above N concurrent agents (each is a process)</td>
-<td></td>
-</tr><tr><td><code>batch_chat()</code></td>
-<td>Classed error</td>
+</tr><tr><td>Parallel and batch workflows</td>
+<td>Unverified. Only one active turn per conversation.</td>
 <td></td>
 </tr></tbody></table></div>
 <div class="section level3">
@@ -258,78 +242,59 @@
 <td>given</td>
 <td>on</td>
 <td><code>approve-all</code></td>
-</tr></tbody></table><ul><li>Permission names reuse acpx vocabulary exactly (<code>deny-all</code>, <code>approve-reads</code>, <code>approve-all</code>); acpr invents no synonyms.</li>
-<li>Printing a chat shows its profile. Non-default profiles emit a one-time <code>cli_inform()</code>.</li>
-<li>Docs say plainly that these are policies, not a sandbox (acpx and adapter docs say the same).</li>
-<li>Interactive approval inside Shiny (bridge forwards <code>onPermissionRequest</code> to an R callback) is a later, opt-in feature.</li>
+</tr></tbody></table><ul><li><p>Permission names reuse acpx vocabulary exactly (<code>deny-all</code>, <code>approve-reads</code>, <code>approve-all</code>); acpr invents no synonyms.</p></li>
+<li><p>Passing a workspace or granting extra permissions prints a startup message.</p></li>
+<li><p>Docs say plainly that these are policies, not a sandbox (acpx and adapter docs say the same).</p></li>
+<li><p>Interactive approval inside Shiny (bridge forwards <code>onPermissionRequest</code> to an R callback) is a later, opt-in feature.</p></li>
 </ul></div>
 <div class="section level3">
 <h3 id="id_56-lifecycle-and-environment">5.6 Lifecycle and environment<a class="anchor" aria-label="anchor" href="#id_56-lifecycle-and-environment"></a></h3>
 <ul><li>See <code><a href="reference/acp_bridge.html">?acp_bridge</a></code> for acpx launcher selection and runtime recovery.</li>
 <li>
-<code><a href="reference/acp_install.html">acp_install()</a></code> installs the pinned, tested acpx version into the acpr data dir with npm, and asks first when interactive. A global install outside the supported range triggers a warning.</li>
-<li>The bridge starts with <code>processx::process$new(supervise = TRUE)</code>, prints <code>{port}</code> on stdout as a handshake, and is killed on R exit and on package unload.</li>
-<li>Deployed-environment detection (Connect, shinyapps.io, <code>SHINY_PORT</code> with no interactive session): one-time warning that points to the terms section. Not a hard block (open question Q3).</li>
+<code><a href="reference/acp_install.html">acp_install()</a></code> uses npm to install the requested version in the user data directory. <code><a href="reference/acp_sitrep.html">acp_sitrep()</a></code> reports version mismatches and CLI availability.</li>
+<li>The bridge starts under processx supervision. Package unload stops the bridge.</li>
+<li>
+<code><a href="reference/chat_acp.html">chat_acp()</a></code> warns once per R session when it detects a deployed environment.</li>
 </ul></div>
 </div>
 <div class="section level2">
-<h2 id="id_6-public-api-sketch-v01">6. Public API sketch (v0.1)<a class="anchor" aria-label="anchor" href="#id_6-public-api-sketch-v01"></a></h2>
-<p>Naming follows the tidyverse design guide: <code>acp_</code> prefix for acpx operations, <code><a href="reference/chat_acp.html">chat_acp()</a></code> / <code><a href="reference/models_acp.html">models_acp()</a></code> to match ellmer’s <code>chat_*()</code> / <code>models_*()</code> families.</p>
-<div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="co"># Setup and diagnostics</span></span>
-<span><span class="fu"><a href="reference/acp_install.html">acp_install</a></span><span class="op">(</span>version <span class="op">=</span> <span class="fu"><a href="reference/acp_supported_version.html">acp_supported_version</a></span><span class="op">(</span><span class="op">)</span>, force <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
-<span><span class="fu"><a href="reference/acp_sitrep.html">acp_sitrep</a></span><span class="op">(</span><span class="op">)</span>                      <span class="co"># Node, acpx, bridge, each tier-1 agent: installed? logged in?</span></span>
-<span><span class="fu"><a href="reference/acp_agents.html">acp_agents</a></span><span class="op">(</span><span class="op">)</span>                      <span class="co"># data.frame: name, tier, command, installed</span></span>
-<span><span class="fu"><a href="reference/acp_version.html">acp_version</a></span><span class="op">(</span><span class="op">)</span></span>
-<span></span>
-<span><span class="co"># ellmer</span></span>
-<span><span class="fu"><a href="reference/chat_acp.html">chat_acp</a></span><span class="op">(</span></span>
-<span>  agent <span class="op">=</span> <span class="st">"claude"</span>,</span>
-<span>  system_prompt <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  model <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  <span class="va">...</span>,                            <span class="co"># must be empty (rlang::check_dots_empty)</span></span>
-<span>  cwd <span class="op">=</span> <span class="cn">NULL</span>,                     <span class="co"># NULL = fresh temp dir</span></span>
-<span>  permissions <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"deny-all"</span>, <span class="st">"approve-reads"</span>, <span class="st">"approve-all"</span><span class="op">)</span>,</span>
-<span>  show_activity <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  timeout <span class="op">=</span> <span class="cn">NULL</span>,</span>
-<span>  echo <span class="op">=</span> <span class="cn">NULL</span></span>
-<span><span class="op">)</span></span>
-<span><span class="fu"><a href="reference/models_acp.html">models_acp</a></span><span class="op">(</span>agent <span class="op">=</span> <span class="st">"claude"</span><span class="op">)</span></span>
-<span></span>
-<span><span class="co"># Scripting (CLI wrapper)</span></span>
-<span><span class="fu"><a href="reference/acp_exec.html">acp_exec</a></span><span class="op">(</span><span class="va">prompt</span>, agent <span class="op">=</span> <span class="st">"claude"</span>, <span class="va">...</span>, cwd <span class="op">=</span> <span class="cn">NULL</span>, permissions <span class="op">=</span> <span class="st">"deny-all"</span>, model <span class="op">=</span> <span class="cn">NULL</span>, timeout <span class="op">=</span> <span class="cn">NULL</span><span class="op">)</span></span>
-<span><span class="fu"><a href="reference/acp_exec.html">acp_exec_events</a></span><span class="op">(</span><span class="va">...</span><span class="op">)</span>              <span class="co"># same, returns parsed ACP events</span></span>
-<span></span>
-<span><span class="co"># Sessions (thin, mirrors acpx)</span></span>
-<span><span class="fu">acp_sessions</span><span class="op">(</span><span class="va">agent</span>, cwd <span class="op">=</span> <span class="st">"."</span><span class="op">)</span></span>
-<span><span class="fu">acp_session_new</span><span class="op">(</span><span class="va">agent</span>, name <span class="op">=</span> <span class="cn">NULL</span>, cwd <span class="op">=</span> <span class="st">"."</span><span class="op">)</span></span>
-<span><span class="fu">acp_session_close</span><span class="op">(</span><span class="va">agent</span>, name <span class="op">=</span> <span class="cn">NULL</span>, cwd <span class="op">=</span> <span class="st">"."</span><span class="op">)</span></span>
-<span><span class="fu">acp_session_history</span><span class="op">(</span><span class="va">agent</span>, name <span class="op">=</span> <span class="cn">NULL</span>, cwd <span class="op">=</span> <span class="st">"."</span>, limit <span class="op">=</span> <span class="fl">20</span><span class="op">)</span></span>
-<span></span>
-<span><span class="co"># Bridge (auto-managed; exported for debugging)</span></span>
-<span><span class="fu"><a href="reference/acp_bridge.html">acp_bridge_status</a></span><span class="op">(</span><span class="op">)</span></span>
-<span><span class="fu"><a href="reference/acp_bridge.html">acp_bridge_stop</a></span><span class="op">(</span><span class="op">)</span></span></code></pre></div>
-<p>Conditions (all <code><a href="https://cli.r-lib.org/reference/cli_abort.html" class="external-link">cli::cli_abort()</a></code> with classes, parent <code>acpr_error</code>): <code>acpr_error_not_installed</code>, <code>acpr_error_node_version</code>, <code>acpr_error_agent_not_logged_in</code>, <code>acpr_error_usage</code> (exit 2), <code>acpr_error_timeout</code> (3), <code>acpr_error_no_session</code> (4), <code>acpr_error_permission_denied</code> (5), <code>acpr_error_interrupted</code> (130), <code>acpr_error_agent</code> (1), <code>acpr_error_unsupported</code> (ellmer feature an agent cannot honour). Every message says what failed and the next step (for example “Run <code><a href="reference/acp_install.html">acp_install()</a></code>” or “Run <code>claude</code> once in a terminal to log in”).</p>
+<h2 id="id_6-public-api-for-010">6. Public API for 0.1.0<a class="anchor" aria-label="anchor" href="#id_6-public-api-for-010"></a></h2>
+<p>See <a href="NAMESPACE">NAMESPACE</a> for the exports and the <a href="man/">package help files</a> for signatures and examples.</p>
+<table class="table"><colgroup><col width="50%"><col width="50%"></colgroup><thead><tr><th>Purpose</th>
+<th>Functions</th>
+</tr></thead><tbody><tr><td>Setup</td>
+<td>
+<code><a href="reference/acp_install.html">acp_install()</a></code>, <code><a href="reference/acp_uninstall.html">acp_uninstall()</a></code>, <code><a href="reference/acp_supported_version.html">acp_supported_version()</a></code>
+</td>
+</tr><tr><td>Diagnostics</td>
+<td>
+<code><a href="reference/acp_agents.html">acp_agents()</a></code>, <code><a href="reference/acp_available.html">acp_available()</a></code>, <code><a href="reference/acp_version.html">acp_version()</a></code>, <code><a href="reference/acp_sitrep.html">acp_sitrep()</a></code>
+</td>
+</tr><tr><td>Chat and discovery</td>
+<td>
+<code><a href="reference/chat_acp.html">chat_acp()</a></code>, <code><a href="reference/chat_acp.html">acp_chat_close()</a></code>, <code><a href="reference/models_acp.html">models_acp()</a></code>
+</td>
+</tr><tr><td>Scripting</td>
+<td>
+<code><a href="reference/acp_exec.html">acp_exec()</a></code>, <code><a href="reference/acp_exec.html">acp_exec_events()</a></code>, <code><a href="reference/acp_structured.html">acp_structured()</a></code>
+</td>
+</tr><tr><td>Bridge</td>
+<td>
+<code><a href="reference/acp_bridge.html">acp_bridge_status()</a></code>, <code><a href="reference/acp_bridge.html">acp_bridge_stop()</a></code>
+</td>
+</tr></tbody></table><p>Low-level session helpers are internal. To resume a chat, pass the existing session ID and matching working directory to <code><a href="reference/chat_acp.html">chat_acp()</a></code>.</p>
 </div>
 <div class="section level2">
 <h2 id="id_7-engineering-principles-posit-dev--r-lib">7. Engineering principles (posit-dev / r-lib)<a class="anchor" aria-label="anchor" href="#id_7-engineering-principles-posit-dev--r-lib"></a></h2>
 <p>Sources: the <a href="https://github.com/posit-dev/skills" class="external-link">posit-dev/skills</a> repo (<code>r-lib/r-package-development</code>, <code>r-testthat</code>, <code>r-cli</code>, <code>r-lifecycle</code>, <code>r-tidyverse-style</code>, <code>r-cran-extrachecks</code>; <code>posit-dev/describe-design</code>, <code>critical-code-reviewer</code>, <code>review-testing</code>, <code>implement</code>, <code>new-work</code>; <code>shiny/shiny-bslib</code>; <code>open-source/create-release-checklist</code>), the <a href="https://design.tidyverse.org/" class="external-link">tidyverse design guide</a>, and <a href="https://r-pkgs.org/" class="external-link">R Packages (2e)</a>.</p>
-<ul><li>
-<strong>Tooling</strong>: devtools, usethis, roxygen2 (markdown), testthat 3e, pkgdown, Air formatter, lintr/jarl; <code>NEWS.md</code> per user-facing change.</li>
-<li>
-<strong>Dependencies</strong>: Imports kept to <code>ellmer</code>, <code>cli</code>, <code>rlang</code>, <code>processx</code>, <code>jsonlite</code>, <code>httr2</code>. Suggests: <code>shiny</code>, <code>shinychat</code>, <code>testthat</code>, <code>withr</code>. No tidyverse-wide dependencies.</li>
-<li>
-<strong>API design</strong>: required args first, then optional; <code>...</code> must be empty and checked; argument values validated with <code><a href="https://rlang.r-lib.org/reference/arg_match.html" class="external-link">rlang::arg_match()</a></code> and the <code>check_*</code> helpers; no hidden global state other than the bridge handle.</li>
-<li>
-<strong>Messages</strong>: cli semantic markup everywhere, classed conditions, snapshot-tested.</li>
-<li>
-<strong>Lifecycle</strong>: everything starts <code>experimental</code> (lifecycle badges); breaking changes go through <code>lifecycle::deprecate_*()</code> once anything is marked stable.</li>
-<li>
-<strong>Process hygiene</strong>: no writes outside <code><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempdir()</a></code> or <code>R_user_dir()</code> without consent; processes supervised and cleaned up; no network calls at load time.</li>
-<li>
-<strong>Review</strong>: each PR goes through the <code>critical-code-reviewer</code> and <code>review-testing</code> checklists; larger features start with a <code>describe-design</code> note under <code>design/</code>.</li>
-<li>
-<strong>Agent-friendly repo</strong>: <code>AGENTS.md</code> with build, test and style commands; install the posit-dev skills listed above into the repo for coding agents.</li>
+<ul><li><p><strong>Tooling</strong>: devtools, usethis, roxygen2 (markdown), testthat 3e, pkgdown, Air formatter, lintr/jarl; <code>NEWS.md</code> per user-facing change.</p></li>
+<li><p><strong>Dependencies</strong>: <a href="DESCRIPTION">DESCRIPTION</a> lists imports and optional packages. Follow the import restrictions in <a href="AGENTS.html">AGENTS.md</a>.</p></li>
+<li><p><strong>API design</strong>: required args first, then optional; <code>...</code> must be empty and checked; argument values validated with <code><a href="https://rlang.r-lib.org/reference/arg_match.html" class="external-link">rlang::arg_match()</a></code> and the <code>check_*</code> helpers; no hidden global state other than the bridge handle.</p></li>
+<li><p><strong>Messages</strong>: cli semantic markup everywhere, classed conditions, snapshot-tested.</p></li>
+<li><p><strong>Lifecycle</strong>: everything starts <code>experimental</code> (lifecycle badges); breaking changes go through <code>lifecycle::deprecate_*()</code> once anything is marked stable.</p></li>
+<li><p><strong>Process hygiene</strong>: no writes outside <code><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempdir()</a></code> or <code>R_user_dir()</code> without consent; processes supervised and cleaned up; no network calls at load time.</p></li>
+<li><p><strong>Review</strong>: each PR goes through the <code>critical-code-reviewer</code> and <code>review-testing</code> checklists; larger features start with a <code>describe-design</code> note under <code>design/</code>.</p></li>
+<li><p><strong>Agent-friendly repo</strong>: <code>AGENTS.md</code> with build, test and style commands; install the posit-dev skills listed above into the repo for coding agents.</p></li>
 </ul></div>
 <div class="section level2">
 <h2 id="id_8-testing-strategy">8. Testing strategy<a class="anchor" aria-label="anchor" href="#id_8-testing-strategy"></a></h2>
@@ -339,43 +304,32 @@
 </tr></thead><tbody><tr><td>R unit</td>
 <td>Pure functions (arg checks, NDJSON parsing, exit-code mapping, resolution order)</td>
 <td>CI, all OS</td>
-</tr><tr><td>CLI wrapper</td>
-<td>
-<code>acpx --agent "node tests/fake-agent.mjs"</code>: a scripted fake ACP agent (built on the ACP TypeScript SDK) that replays scenarios: text, thinking, tool activity, permission request, timeout, error</td>
-<td>CI, all OS (Node 22 + pinned acpx)</td>
-</tr><tr><td>Bridge contract</td>
-<td>Node tests for OpenAI request/response shapes, SSE framing, prefix-fingerprint logic, token auth</td>
-<td>CI</td>
-</tr><tr><td>ellmer integration</td>
-<td>
-<code><a href="reference/chat_acp.html">chat_acp()</a></code> against the bridge plus the fake agent: chat, stream, async, clone, set_turns, errors</td>
-<td>CI</td>
+</tr><tr><td>CLI and bridge</td>
+<td>Subscription-free integration tests with <code>tests/testthat/fixtures/fake-agent.mjs</code> and pinned acpx</td>
+<td>R CMD check</td>
+</tr><tr><td>ellmer tools</td>
+<td>Chat, streaming, follow-up and tool removal in <code>test-ellmer-tools.R</code>
+</td>
+<td>R CMD check</td>
 </tr><tr><td>Shiny</td>
-<td>
-<code>shinytest2</code> smoke test of an example app against the fake agent</td>
-<td>CI (Linux)</td>
-</tr><tr><td>Messages</td>
-<td>
-<code>expect_snapshot()</code> for every user-facing error and sitrep output</td>
-<td>CI</td>
+<td>Manual playground check of the tool card and R execution receipt</td>
+<td>Local</td>
 </tr><tr><td>Live agents</td>
 <td>
-<code>ACPR_LIVE_AGENTS=claude,codex,...</code> runs a short scenario per tier-1 agent against real subscriptions</td>
-<td>Maintainer machine only, before each release</td>
+<code>just test-live</code> checks two-turn chats with authenticated Codex and Antigravity installations</td>
+<td>Manual only</td>
 </tr></tbody></table><p>The target package-check platforms are macOS, Linux, and Windows. The <a href=".github/workflows/R-CMD-check.yaml">R CMD check workflow</a> defines the active matrix. Separate workflows publish pkgdown to GitHub Pages and measure test coverage.</p>
 </div>
 <div class="section level2">
 <h2 id="id_9-repository-layout">9. Repository layout<a class="anchor" aria-label="anchor" href="#id_9-repository-layout"></a></h2>
 <pre><code>acpr/
-  DESCRIPTION  NAMESPACE  LICENSE  NEWS.md  README.Rmd  VISION.md  AGENTS.md
-  R/
-    acpr-package.R  acpx-resolve.R  acpx-install.R  acpx-run.R  events.R
-    errors.R  sitrep.R  agents.R  sessions.R  exec.R
-    bridge.R  chat-acp.R  models.R  shiny.R  zzz.R
-  inst/bridge/      acpr-bridge.mjs  package.json (pins acpx)  test/
-  inst/examples/    chat/ (minimal)  playground/ (full API tour)
-  tests/testthat/   fixtures/fake-agent.mjs  scenarios/*.json  _snaps/
-  vignettes/        acpr.Rmd  shiny.Rmd  safety.Rmd  agents.Rmd
+  DESCRIPTION  NAMESPACE  LICENSE  NEWS.md  README.md  VISION.md  AGENTS.md
+  R/                package sources
+  man/              generated help
+  inst/bridge/      acpr-bridge.mjs  ellmer-mcp.mjs
+  inst/examples/    chat/  playground/
+  inst/scripts/     test-live-agents.R
+  tests/testthat/   tests and fixtures
   design/           (describe-design notes, spike reports)
   .github/workflows/  R-CMD-check.yaml  pkgdown.yaml  test-coverage.yaml</code></pre>
 </div>
@@ -412,10 +366,10 @@
 <th>Mitigation</th>
 </tr></thead><tbody><tr><td>acpx is pre-1.0 and changes</td>
 <td>Breakage</td>
-<td>Pin a tested version per acpr release; only use documented surfaces (raw ACP NDJSON, exit codes, <code>acpx/runtime</code>); version-range check in sitrep</td>
+<td>Pin a tested version per acpr release; only use documented surfaces (raw ACP NDJSON, exit codes, <code>acpx/runtime</code>); version equality check in sitrep</td>
 </tr><tr><td>Vendor terms on subscription use through third-party clients</td>
 <td>User account risk</td>
-<td>Local, personal scope (D2); acpr only drives the official vendor CLIs that acpx launches; a terms section in README and vignette; deployed-env warning</td>
+<td>Local, personal scope (D2); acpr only drives the official vendor CLIs that acpx launches; a terms section in README; deployed-env warning</td>
 </tr><tr><td>ellmer internals change</td>
 <td>Breakage</td>
 <td>Use only exported ellmer API (<code>chat_openai_compatible</code>); upstream extension-point proposal</td>
@@ -428,7 +382,7 @@
 <td>Default empty temp cwd and deny-all; document the limits; no “safe” wording in the API</td>
 </tr><tr><td>Stateless vs stateful mismatch</td>
 <td>Wrong context</td>
-<td>Fingerprint prefix logic, fork on divergence, tests for clone/set_turns</td>
+<td>Fingerprint prefix logic, fork on divergence, tests for set_turns</td>
 </tr><tr><td>Node availability on user machines</td>
 <td>Install friction</td>
 <td>
@@ -446,13 +400,13 @@
 <strong>acpx</strong>: report adapter inconsistencies upstream instead of special-casing them in acpr.</li>
 </ul></div>
 <div class="section level2">
-<h2 id="id_13-open-questions">13. Open questions<a class="anchor" aria-label="anchor" href="#id_13-open-questions"></a></h2>
+<h2 id="id_13-release-decisions">13. Release decisions<a class="anchor" aria-label="anchor" href="#id_13-release-decisions"></a></h2>
 <table class="table"><colgroup><col width="33%"><col width="33%"><col width="33%"></colgroup><thead><tr><th>#</th>
 <th>Question</th>
-<th>My default if you don’t decide</th>
+<th>Decision</th>
 </tr></thead><tbody><tr><td>Q1</td>
 <td>GitHub owner/org and license</td>
-<td>Your personal account; MIT (same as acpx)</td>
+<td>freestatman/acpr, MIT</td>
 </tr><tr><td>Q2</td>
 <td>Is the tool bridge (U7) required for 0.1.0, or can it ship after?</td>
 <td>Included in 0.1.0. Live adapter verification remains open.</td>
@@ -464,7 +418,7 @@
 <td>Hidden (<code>show_activity = FALSE</code>)</td>
 </tr><tr><td>Q5</td>
 <td>Should the low-level sessions API ship in 0.1.0, or only <code><a href="reference/chat_acp.html">chat_acp()</a></code> + <code><a href="reference/acp_exec.html">acp_exec()</a></code> + setup?</td>
-<td>Ship the thin sessions API</td>
+<td>Keep low-level session helpers internal</td>
 </tr><tr><td>Q6</td>
 <td>One <code>chat_acp(agent =)</code> constructor, or also sugar like <code>chat_acp_claude()</code>?</td>
 <td>One constructor only</td>

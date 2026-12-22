@@ -74,7 +74,11 @@ was stopped or <code>FALSE</code> if it was not running, invisibly.</p></li>
 </ul></div>
     <div id="details">
     <h2>Details</h2>
-    <p>At startup, the bridge uses the first existing <code>acpx</code> launcher selected by
+    <p>After upgrading the package, restart the R process hosting the app.
+To reload only the bridge script, call <code>acp_bridge_stop()</code> in that R
+session and recreate your chats. Stopping the bridge disconnects all
+conversations in the session.</p>
+<p>At startup, the bridge uses the first existing <code>acpx</code> launcher selected by
 the <code>acpr.acpx_path</code> option, the <code>ACPR_ACPX</code> environment variable, the managed
 installation, or <code>PATH</code>, in that order. It loads the runtime from that same
 installation. The bridge accepts a direct <code>dist/cli.js</code> path, a Unix symlink
