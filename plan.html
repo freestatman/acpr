@@ -17,7 +17,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="index.html">acpr</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.0.0.9000</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.1.0</span>
       </span>
     </div>
 
@@ -147,7 +147,7 @@
 <td>“Is everything installed and logged in?”</td>
 <td><code><a href="reference/acp_sitrep.html">acp_sitrep()</a></code></td>
 </tr><tr><td>U7</td>
-<td>“Expose my R functions as tools the agent can call.” (later phase)</td>
+<td>“Expose my R functions as tools the agent can call.”</td>
 <td><code>chat$register_tool(ellmer::tool(...))</code></td>
 </tr></tbody></table></div>
 <div class="section level2">
@@ -210,8 +210,8 @@
 <td>Richer shinychat display</td>
 </tr><tr><td>
 <code>register_tool()</code> / ellmer tools</td>
-<td>Classed error: “not yet supported”</td>
-<td>Phase 4: tool bridge</td>
+<td>Supported for agents accepting ACP-provided stdio MCP servers</td>
+<td>One call at a time</td>
 </tr><tr><td><code>chat_structured()</code></td>
 <td>Classed error</td>
 <td>Phase 4: schema-in-prompt + validation + retry</td>
@@ -233,8 +233,8 @@
 <td></td>
 </tr></tbody></table></div>
 <div class="section level3">
-<h3 id="id_54-tool-bridge-phase-4-needs-a-spike">5.4 Tool bridge (Phase 4, needs a spike)<a class="anchor" aria-label="anchor" href="#id_54-tool-bridge-phase-4-needs-a-spike"></a></h3>
-<p>Goal: R functions registered with <code>register_tool()</code> run in the calling R session (so they can touch Shiny state), not in a separate process. Mechanism: the bridge hosts an MCP server per conversation and passes it to the ACP session. When the agent calls a tool, the bridge holds the MCP call open, ends the HTTP response with an OpenAI <code>tool_calls</code> finish, ellmer runs the tool in R and sends the result in the next request, and the bridge resolves the held MCP call and keeps streaming the same ACP turn. Fallback if this proves fragile: serve the tools from a separate R process with <code>mcptools</code> and document the limitation.</p>
+<h3 id="id_54-tool-bridge-010">5.4 Tool bridge (0.1.0)<a class="anchor" aria-label="anchor" href="#id_54-tool-bridge-010"></a></h3>
+<p>Goal: R functions registered with <code>register_tool()</code> run in the calling R session (so they can touch Shiny state), not in a separate process. Mechanism: the bridge hosts an MCP server per conversation and passes it to the ACP session. When the agent calls a tool, the bridge holds the MCP call open, ends the HTTP response with an OpenAI <code>tool_calls</code> finish, ellmer runs the tool in R and sends the result in the next request, and the bridge resolves the held MCP call and keeps streaming the same ACP turn. Registered functions run with the permissions of the R process, even under ACP <code>deny-all</code>.</p>
 </div>
 <div class="section level3">
 <h3 id="id_55-safety-profiles">5.5 Safety profiles<a class="anchor" aria-label="anchor" href="#id_55-safety-profiles"></a></h3>
@@ -301,10 +301,10 @@
 <span><span class="fu"><a href="reference/acp_exec.html">acp_exec_events</a></span><span class="op">(</span><span class="va">...</span><span class="op">)</span>              <span class="co"># same, returns parsed ACP events</span></span>
 <span></span>
 <span><span class="co"># Sessions (thin, mirrors acpx)</span></span>
-<span><span class="fu"><a href="reference/acp_sessions.html">acp_sessions</a></span><span class="op">(</span><span class="va">agent</span>, cwd <span class="op">=</span> <span class="st">"."</span><span class="op">)</span></span>
-<span><span class="fu"><a href="reference/acp_sessions.html">acp_session_new</a></span><span class="op">(</span><span class="va">agent</span>, name <span class="op">=</span> <span class="cn">NULL</span>, cwd <span class="op">=</span> <span class="st">"."</span><span class="op">)</span></span>
-<span><span class="fu"><a href="reference/acp_sessions.html">acp_session_close</a></span><span class="op">(</span><span class="va">agent</span>, name <span class="op">=</span> <span class="cn">NULL</span>, cwd <span class="op">=</span> <span class="st">"."</span><span class="op">)</span></span>
-<span><span class="fu"><a href="reference/acp_sessions.html">acp_session_history</a></span><span class="op">(</span><span class="va">agent</span>, name <span class="op">=</span> <span class="cn">NULL</span>, cwd <span class="op">=</span> <span class="st">"."</span>, limit <span class="op">=</span> <span class="fl">20</span><span class="op">)</span></span>
+<span><span class="fu">acp_sessions</span><span class="op">(</span><span class="va">agent</span>, cwd <span class="op">=</span> <span class="st">"."</span><span class="op">)</span></span>
+<span><span class="fu">acp_session_new</span><span class="op">(</span><span class="va">agent</span>, name <span class="op">=</span> <span class="cn">NULL</span>, cwd <span class="op">=</span> <span class="st">"."</span><span class="op">)</span></span>
+<span><span class="fu">acp_session_close</span><span class="op">(</span><span class="va">agent</span>, name <span class="op">=</span> <span class="cn">NULL</span>, cwd <span class="op">=</span> <span class="st">"."</span><span class="op">)</span></span>
+<span><span class="fu">acp_session_history</span><span class="op">(</span><span class="va">agent</span>, name <span class="op">=</span> <span class="cn">NULL</span>, cwd <span class="op">=</span> <span class="st">"."</span>, limit <span class="op">=</span> <span class="fl">20</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># Bridge (auto-managed; exported for debugging)</span></span>
 <span><span class="fu"><a href="reference/acp_bridge.html">acp_bridge_status</a></span><span class="op">(</span><span class="op">)</span></span>
@@ -373,7 +373,7 @@
     errors.R  sitrep.R  agents.R  sessions.R  exec.R
     bridge.R  chat-acp.R  models.R  shiny.R  zzz.R
   inst/bridge/      acpr-bridge.mjs  package.json (pins acpx)  test/
-  inst/examples/    shinychat-basic/  shinychat-project-reader/  querychat/
+  inst/examples/    chat/ (minimal)  playground/ (full API tour)
   tests/testthat/   fixtures/fake-agent.mjs  scenarios/*.json  _snaps/
   vignettes/        acpr.Rmd  shiny.Rmd  safety.Rmd  agents.Rmd
   design/           (describe-design notes, spike reports)
@@ -398,7 +398,7 @@
 <td>Example apps, session cleanup, deployed-env warning, image input where supported, <code>shiny.Rmd</code> and <code>safety.Rmd</code> vignettes</td>
 <td>U2, U4 pass live; shinytest2 smoke test green</td>
 </tr><tr><td><strong>P4 Tools and structure</strong></td>
-<td>Tool bridge (or <code>mcptools</code> fallback), <code>chat_structured()</code>
+<td>Verify live tool support and investigate <code>chat_structured()</code>
 </td>
 <td>U7 works with shinychat tool display on at least Claude and Codex</td>
 </tr><tr><td><strong>P5 Release 0.1.0</strong></td>
@@ -455,7 +455,7 @@
 <td>Your personal account; MIT (same as acpx)</td>
 </tr><tr><td>Q2</td>
 <td>Is the tool bridge (U7) required for 0.1.0, or can it ship after?</td>
-<td>After 0.1.0 (P4 becomes 0.2.0)</td>
+<td>Included in 0.1.0. Live adapter verification remains open.</td>
 </tr><tr><td>Q3</td>
 <td>Deployed environment detected: warn, or refuse unless an option is set?</td>
 <td>Warn once</td>

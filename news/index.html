@@ -17,7 +17,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="../index.html">acpr</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.0.0.9000</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.1.0</span>
       </span>
     </div>
 
@@ -48,9 +48,15 @@
     </div>
 
     <div class="section level2">
-<h2 class="page-header" data-toc-text="0.0.0.9000" id="acpr-0009000">acpr 0.0.0.9000<a class="anchor" aria-label="anchor" href="#acpr-0009000"></a></h2>
-<ul><li>Initial package scaffold, <code>acpx</code> resolution/install helpers, NDJSON event parser, <code><a href="../reference/acp_exec.html">acp_exec()</a></code>, <code><a href="../reference/acp_agents.html">acp_agents()</a></code>, <code><a href="../reference/acp_sitrep.html">acp_sitrep()</a></code>, and thin <code>acp_session_*()</code> wrappers.</li>
-<li>The bridge now loads the runtime from the selected <code>acpx</code> installation, including through recognized Windows npm shims. See <code><a href="../reference/acp_bridge.html">?acp_bridge</a></code> for launcher compatibility and recovery.</li>
+<h2 class="page-header" data-toc-text="0.1.0" id="acpr-010">acpr 0.1.0<a class="anchor" aria-label="anchor" href="#acpr-010"></a></h2>
+<ul><li>Initial release connecting <code>ellmer</code> and <code>shinychat</code> to subscription-backed ACP coding agents via <code>acpx</code>.</li>
+<li>Registered <code>ellmer</code> tools run in the calling R session for agents supporting ACP-provided stdio MCP servers.</li>
+<li>Structured validation distinguishes arrays, objects and scalars and rejects duplicate object fields.</li>
+<li>Core chat and model API: <code><a href="../reference/chat_acp.html">chat_acp()</a></code>, <code><a href="../reference/chat_acp.html">acp_chat_close()</a></code>, and <code><a href="../reference/models_acp.html">models_acp()</a></code> backed by a loopback-only local Node.js bridge (<code><a href="../reference/acp_bridge.html">acp_bridge_status()</a></code>, <code><a href="../reference/acp_bridge.html">acp_bridge_stop()</a></code>), with automatic conversation cleanup on Shiny session end and garbage collection.</li>
+<li>One-shot execution and structured output: <code><a href="../reference/acp_exec.html">acp_exec()</a></code>, <code><a href="../reference/acp_exec.html">acp_exec_events()</a></code> (with <code><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame()</a></code> and <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code> S3 methods), and <code><a href="../reference/acp_structured.html">acp_structured()</a></code>.</li>
+<li>Environment and installation helpers: <code><a href="../reference/acp_install.html">acp_install()</a></code>, <code><a href="../reference/acp_uninstall.html">acp_uninstall()</a></code>, <code><a href="../reference/acp_supported_version.html">acp_supported_version()</a></code>, <code><a href="../reference/acp_version.html">acp_version()</a></code>, <code><a href="../reference/acp_available.html">acp_available()</a></code>, <code><a href="../reference/acp_agents.html">acp_agents()</a></code>, and <code><a href="../reference/acp_sitrep.html">acp_sitrep()</a></code>.</li>
+<li>Bridge runtime loading resolves <code>acpx/dist/runtime.js</code> from the selected <code>acpx</code> installation, including recognized Windows npm <code>.cmd</code> shims (<code><a href="../reference/acp_bridge.html">?acp_bridge</a></code>).</li>
+<li>Ships two example Shiny apps: <code>inst/examples/chat</code> (minimal) and <code>inst/examples/playground</code> (full API tour).</li>
 </ul></div>
   </div>
 

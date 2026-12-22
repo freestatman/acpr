@@ -11,7 +11,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.12.1/css/v4-shims.min.css" integrity="sha256-wZjR52fzng1pJHwx4aV2AO3yyTOXrcDW7jBpJtTwVxw=" crossorigin="anonymous">
 <!-- clipboard.js --><script src="https://cdnjs.cloudflare.com/ajax/libs/clipboard.js/2.0.6/clipboard.min.js" integrity="sha256-inc5kl9MA1hkeYUt+EC3BhlIgyp/2jDIyBLS6k3UxPI=" crossorigin="anonymous"></script><!-- headroom.js --><script src="https://cdnjs.cloudflare.com/ajax/libs/headroom/0.11.0/headroom.min.js" integrity="sha256-AsUX4SJE1+yuDu5+mAVzJbuYNPHj/WroHuZ8Ir/CkE0=" crossorigin="anonymous"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/headroom/0.11.0/jQuery.headroom.min.js" integrity="sha256-ZX/yNShbjqsohH1k95liqY9Gd8uOiE1S4vZc+9KQ1K4=" crossorigin="anonymous"></script><!-- pkgdown --><link href="pkgdown.css" rel="stylesheet">
 <script src="pkgdown.js"></script><meta property="og:title" content="Connect ellmer and Shiny to AI Subscriptions via acpx">
-<meta property="og:description" content="R wrapper for acpx, a headless Agent Client Protocol (ACP) client. Enables R and Shiny users to connect ellmer chats and scripts to subscription-backed coding agents (such as Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, and Pi) without metered API keys.">
+<meta property="og:description" content="Connects ellmer chats and Shiny apps to subscription-backed Agent Client Protocol (ACP) coding agents through acpx, a headless ACP client. Returns standard ellmer chat objects so users can work with locally authenticated agents such as Antigravity, Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, and Pi without separate metered API keys.">
 <!-- mathjax --><script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/MathJax.js" integrity="sha256-nvJJv9wWKEm88qvoQl9ekL2J+k/RWIsaSScxxlsrv8k=" crossorigin="anonymous"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.5/config/TeX-AMS-MML_HTMLorMML.js" integrity="sha256-84DKXVJXs0/F8OTMzX4UR909+jtl4G7SPypPavF+GfA=" crossorigin="anonymous"></script><!--[if lt IE 9]>
 <script src="https://oss.maxcdn.com/html5shiv/3.7.3/html5shiv.min.js"></script>
 <script src="https://oss.maxcdn.com/respond/1.4.2/respond.min.js"></script>
@@ -32,7 +32,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="index.html">acpr</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.0.0.9000</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.1.0</span>
       </span>
     </div>
 
@@ -70,33 +70,61 @@
 <!-- badges: start -->
 
 <blockquote>
-<p>[!NOTE] acpr is in the design stage. The code below shows the intended API, not working code yet.</p>
+<p>[!NOTE] <code>acpr</code> is <strong>experimental</strong> and built with AI assistance (see <a href="#ai-assisted-development">AI-assisted development</a>). Before connecting any subscription, please read <a href="#usage-note--subscription-terms-of-service">Usage note &amp; subscription Terms of Service</a>.</p>
 </blockquote>
-<p>acpr lets you use the AI subscription you already pay for (Claude Pro/Max, ChatGPT plans via Codex, Gemini, GitHub Copilot, and others) from R. It wraps <a href="https://acpx.sh/" class="external-link">acpx</a>, a headless client for the <a href="https://agentclientprotocol.com" class="external-link">Agent Client Protocol</a>, and gives you an ordinary <a href="https://ellmer.tidyverse.org" class="external-link">ellmer</a> chat object. That means it works anywhere ellmer works, including <a href="https://posit-dev.github.io/shinychat/" class="external-link">shinychat</a>, querychat and btw, with no API key.</p>
+<p><code>acpr</code> lets you use the AI subscription you already pay for (Claude Code, Codex / ChatGPT, Antigravity, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, Pi, and other ACP-compatible agents) from R without a separate metered API key. It wraps <a href="https://acpx.sh/" class="external-link">acpx</a>, a headless client for the <a href="https://agentclientprotocol.com" class="external-link">Agent Client Protocol (ACP)</a>, and returns an ordinary <a href="https://ellmer.tidyverse.org" class="external-link">ellmer</a> <code>Chat</code> object for text chat, streaming, and <a href="https://posit-dev.github.io/shinychat/" class="external-link">shinychat</a>.</p>
 <div class="section level2">
 <h2 id="installation">Installation<a class="anchor" aria-label="anchor" href="#installation"></a>
 </h2>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># install.packages("pak")</span></span>
 <span><span class="fu">pak</span><span class="fu">::</span><span class="fu"><a href="https://pak.r-lib.org/reference/pak.html" class="external-link">pak</a></span><span class="op">(</span><span class="st">"freestatman/acpr"</span><span class="op">)</span></span></code></pre></div>
-<p>acpr needs <a href="https://nodejs.org" class="external-link">Node.js</a> 22.13 or newer, plus the CLI of each agent you want to use, installed and logged in (for example <code>claude</code>, <code>codex</code>, <code>gemini</code>, <code>copilot</code>). Then:</p>
+<p><code>acpr</code> requires <a href="https://nodejs.org" class="external-link">Node.js</a> 22.13 or newer, plus the CLI of each agent you want to use installed and signed in on your machine (for example <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>gemini</code>, <code>copilot</code>). Then install the tested <code>acpx</code> version and check your environment:</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">acpr</span><span class="fu">::</span><span class="fu"><a href="reference/acp_install.html">acp_install</a></span><span class="op">(</span><span class="op">)</span>   <span class="co"># installs the tested version of acpx for acpr</span></span>
-<span><span class="fu">acpr</span><span class="fu">::</span><span class="fu"><a href="reference/acp_sitrep.html">acp_sitrep</a></span><span class="op">(</span><span class="op">)</span>    <span class="co"># shows what is installed and logged in, and how to fix the rest</span></span></code></pre></div>
-<p>See <code><a href="reference/acp_bridge.html">?acp_bridge</a></code> to use an existing acpx installation with chat or model discovery.</p>
+<span><span class="fu">acpr</span><span class="fu">::</span><span class="fu"><a href="reference/acp_sitrep.html">acp_sitrep</a></span><span class="op">(</span><span class="op">)</span>    <span class="co"># checks Node.js, acpx, and installed agent CLIs</span></span></code></pre></div>
+<p>See <code><a href="reference/acp_bridge.html">?acp_bridge</a></code> if you prefer to point <code>acpr</code> at an existing <code>acpx</code> installation.</p>
 </div>
 <div class="section level2">
 <h2 id="usage">Usage<a class="anchor" aria-label="anchor" href="#usage"></a>
 </h2>
+<div class="section level3">
+<h3 id="chat-with-ellmer">Chat with <code>ellmer</code>
+<a class="anchor" aria-label="anchor" href="#chat-with-ellmer"></a>
+</h3>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/freestatman/acpr" class="external-link">acpr</a></span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">chat</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/chat_acp.html">chat_acp</a></span><span class="op">(</span><span class="st">"claude"</span><span class="op">)</span></span>
-<span><span class="va">chat</span><span class="op">$</span><span class="fu">chat</span><span class="op">(</span><span class="st">"Explain tidy data in one sentence."</span><span class="op">)</span></span></code></pre></div>
-<p>Use it in a Shiny app exactly like any other ellmer chat:</p>
+<span><span class="va">chat</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/chat_acp.html">chat_acp</a></span><span class="op">(</span><span class="st">"codex"</span><span class="op">)</span></span>
+<span><span class="va">chat</span><span class="op">$</span><span class="fu">chat</span><span class="op">(</span><span class="st">"Explain tidy data in one sentence."</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Inspect models advertised by an agent</span></span>
+<span><span class="fu"><a href="reference/models_acp.html">models_acp</a></span><span class="op">(</span><span class="st">"codex"</span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level3">
+<h3 id="register-an-r-tool">Register an R tool<a class="anchor" aria-label="anchor" href="#register-an-r-tool"></a>
+</h3>
+<p>Agents that accept ACP-provided stdio MCP servers can call functions registered with <code>ellmer</code>. Each function runs in your current R session.</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">chat</span> <span class="op">&lt;-</span> <span class="fu">acpr</span><span class="fu">::</span><span class="fu"><a href="reference/chat_acp.html">chat_acp</a></span><span class="op">(</span><span class="st">"codex"</span><span class="op">)</span></span>
+<span><span class="va">double_it</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">x</span><span class="op">)</span> <span class="fl">2</span> <span class="op">*</span> <span class="va">x</span></span>
+<span><span class="va">chat</span><span class="op">$</span><span class="fu">register_tool</span><span class="op">(</span><span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/tool.html" class="external-link">tool</a></span><span class="op">(</span></span>
+<span>  <span class="va">double_it</span>, <span class="st">"Double a number"</span>, arguments <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>x <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/type_boolean.html" class="external-link">type_number</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="op">)</span><span class="op">)</span></span>
+<span><span class="va">chat</span><span class="op">$</span><span class="fu">chat</span><span class="op">(</span><span class="st">"Use double_it to double 21."</span><span class="op">)</span></span>
+<span><span class="va">chat</span><span class="op">$</span><span class="fu">set_tools</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span><span class="op">)</span><span class="op">)</span>  <span class="co"># Remove all registered tools</span></span>
+<span><span class="fu">acpr</span><span class="fu">::</span><span class="fu"><a href="reference/chat_acp.html">acp_chat_close</a></span><span class="op">(</span><span class="va">chat</span><span class="op">)</span></span></code></pre></div>
+<p><strong>Only register functions you trust the agent to run.</strong> Even with <code>permissions = "deny-all"</code>, registered R tools have your R session’s access and their results go back to the agent. Validate inputs and limit returned data. Agent configuration may prevent MCP use. The bridge handles one call at a time. Changing the tool definitions starts a new ACP session with the chat transcript. For structured output, use <code><a href="reference/acp_structured.html">acp_structured()</a></code> instead of <code>chat$chat_structured()</code>.</p>
+</div>
+<div class="section level3">
+<h3 id="use-with-shinychat">Use with <code>shinychat</code>
+<a class="anchor" aria-label="anchor" href="#use-with-shinychat"></a>
+</h3>
+<p>Because <code><a href="reference/chat_acp.html">chat_acp()</a></code> returns a standard <code><a href="https://ellmer.tidyverse.org/reference/Chat.html" class="external-link">ellmer::Chat</a></code>, it plugs straight into <code>shinychat</code>:</p>
+<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://shiny.posit.co/" class="external-link">shiny</a></span><span class="op">)</span></span>
 <span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://posit-dev.github.io/shinychat/r/" class="external-link">shinychat</a></span><span class="op">)</span></span>
+<span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://github.com/freestatman/acpr" class="external-link">acpr</a></span><span class="op">)</span></span>
 <span></span>
 <span><span class="va">ui</span> <span class="op">&lt;-</span> <span class="fu">bslib</span><span class="fu">::</span><span class="fu"><a href="https://rstudio.github.io/bslib/reference/page_fillable.html" class="external-link">page_fillable</a></span><span class="op">(</span><span class="fu"><a href="https://posit-dev.github.io/shinychat/r/reference/chat_ui.html" class="external-link">chat_ui</a></span><span class="op">(</span><span class="st">"chat"</span><span class="op">)</span><span class="op">)</span></span>
 <span></span>
@@ -105,36 +133,90 @@
 <span><span class="op">}</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/pkg/shiny/man/shinyApp.html" class="external-link">shinyApp</a></span><span class="op">(</span><span class="va">ui</span>, <span class="va">server</span><span class="op">)</span></span></code></pre></div>
+<p>Two example apps ship with the package:</p>
+<div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Minimal single-agent chat (set ACPR_AGENT to choose the agent)</span></span>
+<span><span class="fu">shiny</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/shiny/man/runApp.html" class="external-link">runApp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"examples/chat"</span>, package <span class="op">=</span> <span class="st">"acpr"</span><span class="op">)</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Playground: switch agents/models/permissions, structured output, events, environment</span></span>
+<span><span class="fu">shiny</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/shiny/man/runApp.html" class="external-link">runApp</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"examples/playground"</span>, package <span class="op">=</span> <span class="st">"acpr"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+</div>
+<div class="section level3">
+<h3 id="one-shot-prompts-events-and-structured-output">One-shot prompts, events, and structured output<a class="anchor" aria-label="anchor" href="#one-shot-prompts-events-and-structured-output"></a>
+</h3>
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Stateless one-shot prompt</span></span>
+<span><span class="fu"><a href="reference/acp_exec.html">acp_exec</a></span><span class="op">(</span><span class="st">"Summarize the tidy data principles in 3 bullets."</span>, agent <span class="op">=</span> <span class="st">"codex"</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Tidy data.frame of ACP events (message chunks, thought chunks, tool calls)</span></span>
+<span><span class="va">ev</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/acp_exec.html">acp_exec_events</a></span><span class="op">(</span><span class="st">"Explain ACP in two sentences."</span>, agent <span class="op">=</span> <span class="st">"codex"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/as.data.frame.html" class="external-link">as.data.frame</a></span><span class="op">(</span><span class="va">ev</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># Schema-validated structured extraction using ellmer types</span></span>
+<span><span class="fu"><a href="reference/acp_structured.html">acp_structured</a></span><span class="op">(</span></span>
+<span>  <span class="st">"Summarize ggplot2 in one sentence with a maturity score from 1 to 10."</span>,</span>
+<span>  type <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/type_boolean.html" class="external-link">type_object</a></span><span class="op">(</span></span>
+<span>    name <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/type_boolean.html" class="external-link">type_string</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>    summary <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/type_boolean.html" class="external-link">type_string</a></span><span class="op">(</span><span class="op">)</span>,</span>
+<span>    score <span class="op">=</span> <span class="fu">ellmer</span><span class="fu">::</span><span class="fu"><a href="https://ellmer.tidyverse.org/reference/type_boolean.html" class="external-link">type_integer</a></span><span class="op">(</span><span class="op">)</span></span>
+<span>  <span class="op">)</span>,</span>
+<span>  agent <span class="op">=</span> <span class="st">"codex"</span></span>
+<span><span class="op">)</span></span></code></pre></div>
+</div>
 </div>
 <div class="section level2">
 <h2 id="plain-chat-by-default">Plain chat by default<a class="anchor" aria-label="anchor" href="#plain-chat-by-default"></a>
 </h2>
-<p>The agents behind acpx are coding agents that can read files and run commands. By default, acpr runs them as a plain chat: in an empty temporary folder, with every tool request denied. Give an agent more access only when you need it, and only on purpose:</p>
-<div class="sourceCode" id="cb5"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="co"># Let the agent read (but not change) the current project</span></span>
+<p>The agents behind <code>acpx</code> are coding agents capable of reading files and executing shell commands. By default, <code>acpr</code> runs them in <strong>plain chat</strong> mode: inside an empty temporary directory (<code>cwd = NULL</code>), with client filesystem and terminal callbacks disabled and <code>permissions = "deny-all"</code>.</p>
+<p>Grant workspace access only when you need it, and only explicitly:</p>
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="co"># Allow the agent to read (but not modify) the current project</span></span>
 <span><span class="va">chat</span> <span class="op">&lt;-</span> <span class="fu"><a href="reference/chat_acp.html">chat_acp</a></span><span class="op">(</span><span class="st">"claude"</span>, cwd <span class="op">=</span> <span class="st">"."</span>, permissions <span class="op">=</span> <span class="st">"approve-reads"</span><span class="op">)</span></span></code></pre></div>
-<p>These settings are policies, not a sandbox. See <code>vignette("safety")</code>.</p>
+<p><strong>Important:</strong> Permission modes (<code>"deny-all"</code>, <code>"approve-reads"</code>, <code>"approve-all"</code>) are ACP protocol policies, <strong>not</strong> an OS sandbox—an agent adapter may still invoke its own native tools according to its local configuration. See <code><a href="reference/chat_acp.html">?chat_acp</a></code> and <a href="VISION.html">VISION.md</a> for details.</p>
 </div>
 <div class="section level2">
 <h2 id="supported-agents">Supported agents<a class="anchor" aria-label="anchor" href="#supported-agents"></a>
 </h2>
-<p>Full support: Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode, Qwen Code, Pi. Every other agent <a href="https://acpx.sh/" class="external-link">acpx supports</a> works on a best-effort basis. <code><a href="reference/acp_agents.html">acp_agents()</a></code> lists them all.</p>
+<ul>
+<li>
+<strong>First-class (Tier 1):</strong> Antigravity (<code>agy</code>), Claude Code (<code>claude</code>), Codex (<code>codex</code>), Gemini CLI (<code>gemini</code>), GitHub Copilot (<code>copilot</code>), OpenCode (<code>opencode</code>), Qwen Code (<code>qwen</code>), and Pi (<code>pi</code>).</li>
+<li>
+<strong>Best-effort (Tier 2):</strong> Other agents <a href="https://acpx.sh/" class="external-link">acpx supports</a> (such as Cursor, OpenClaw, Kiro, Kilo Code, and Mux).</li>
+</ul>
+<p>Run <code><a href="reference/acp_agents.html">acp_agents()</a></code> to list all known agents and check which CLIs are on your <code>PATH</code>.</p>
 </div>
 <div class="section level2">
-<h2 id="scope-and-terms">Scope and terms<a class="anchor" aria-label="anchor" href="#scope-and-terms"></a>
+<h2 id="usage-note--subscription-terms-of-service">Usage note &amp; subscription Terms of Service<a class="anchor" aria-label="anchor" href="#usage-note--subscription-terms-of-service"></a>
 </h2>
-<p>acpr is for one person using their own subscription on their own machine. It is not meant for deployed or multi-user apps, and it does not help share a subscription. You are responsible for following your AI provider’s terms of service.</p>
+<ul>
+<li>
+<strong>Your computer, your subscriptions.</strong> <code>acpr</code> runs locally on your machine and invokes the vendor CLIs you already installed and signed into. Your prompts—and any project files you explicitly opt in to share—go straight from your machine to the AI provider you chose through your own account. Each vendor CLI owns its own authentication: <code>acpr</code> never reads, stores, refreshes, or forwards subscription tokens, and does not proxy traffic through any third-party service.</li>
+<li>
+<strong>Check and comply with your provider’s Terms of Service.</strong> Headless and third-party CLI harness usage draws from your signed-in subscription’s limits and is governed strictly by your AI provider’s current Terms of Service, Acceptable Use Policy, and plan rules (consumer vs. Team/Enterprise/API). Provider policies regarding third-party harnesses, CLI automation, and subscription OAuth logins vary by vendor and can change without notice (for example, some consumer plans restrict subscription credentials to official first-party interfaces or treat automated usage differently from interactive use). <strong>You are solely responsible for checking and complying with each provider’s terms before using <code>acpr</code>.</strong>
+</li>
+<li>
+<strong>Personal use only; use API keys for shared or production apps.</strong> Subscription allowances assume ordinary personal use by one person on their own account. Do not use <code>acpr</code> to pool, share, proxy, or resell a subscription across users. For deployed, multi-user, or always-on production applications, use a metered developer API key directly with <code>ellmer</code> (such as <code><a href="https://ellmer.tidyverse.org/reference/chat_anthropic.html" class="external-link">ellmer::chat_anthropic()</a></code>, <code><a href="https://ellmer.tidyverse.org/reference/chat_openai.html" class="external-link">ellmer::chat_openai()</a></code>, or <code><a href="https://ellmer.tidyverse.org/reference/chat_google_gemini.html" class="external-link">ellmer::chat_google_gemini()</a></code>).</li>
+<li>
+<strong>Review outputs and agent actions.</strong> AI-generated responses can be inaccurate, and opting in to <code>approve-reads</code> or <code>approve-all</code> allows local file access or command execution. You are responsible for reviewing outputs and any local actions taken by an agent.</li>
+<li>
+<strong>No warranty.</strong> <code>acpr</code> is open-source software licensed under the MIT License and provided “as is”, without warranty of any kind.</li>
+</ul>
+</div>
+<div class="section level2">
+<h2 id="ai-assisted-development">AI-assisted development<a class="anchor" aria-label="anchor" href="#ai-assisted-development"></a>
+</h2>
+<p>This package was designed, implemented, and documented with substantial <strong>AI assistance</strong> under human direction and review. Correctness is guarded by a subscription-free <code>testthat</code> suite (using a scripted fake ACP agent driven through <code>acpx</code>) and <code>R CMD check</code>, but as an experimental AI-assisted project, please inspect the code and verify behavior for your own use case—especially before granting workspace permissions beyond the default <code>"deny-all"</code>.</p>
 </div>
 <div class="section level2">
 <h2 id="related">Related<a class="anchor" aria-label="anchor" href="#related"></a>
 </h2>
 <ul>
 <li>
-<a href="https://ellmer.tidyverse.org" class="external-link">ellmer</a>: the chat interface acpr plugs into.</li>
+<a href="https://ellmer.tidyverse.org" class="external-link">ellmer</a>: the chat interface <code>acpr</code> plugs into.</li>
 <li>
-<a href="https://github.com/openclaw/acpx" class="external-link">acpx</a>: the ACP client acpr wraps.</li>
+<a href="https://github.com/openclaw/acpx" class="external-link">acpx</a>: the headless ACP client <code>acpr</code> wraps.</li>
 <li>
-<a href="VISION.html">VISION.md</a>: what acpr is and is not.</li>
+<a href="VISION.html">VISION.md</a>: design principles, scope, and non-goals.</li>
 </ul>
 </div>
 </div>

@@ -17,7 +17,7 @@
       </button>
       <span class="navbar-brand">
         <a class="navbar-link" href="index.html">acpr</a>
-        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.0.0.9000</span>
+        <span class="version label label-default" data-toggle="tooltip" data-placement="bottom" title="">0.1.0</span>
       </span>
     </div>
 
@@ -62,7 +62,7 @@
 <div class="section level2">
 <h2 id="conventions">Conventions<a class="anchor" aria-label="anchor" href="#conventions"></a></h2>
 <ul><li>Follow <code>VISION.md</code> and <code>plan.md</code>.</li>
-<li>Imports are restricted to <code>cli</code>, <code>ellmer</code>, <code>httr2</code>, <code>jsonlite</code>, <code>lifecycle</code>, <code>processx</code>, <code>R6</code>, <code>rlang</code>.</li>
+<li>Imports are restricted to <code>cli</code>, <code>ellmer</code>, <code>httr2</code>, <code>jsonlite</code>, <code>processx</code>, <code>R6</code>, <code>rlang</code>.</li>
 <li>Use <code><a href="https://cli.r-lib.org/reference/cli_abort.html" class="external-link">cli::cli_abort()</a></code> via <code>acpr_abort()</code> for all user-facing errors with a subclass inheriting from <code>"acpr_error"</code>.</li>
 <li>Check unused dots with <code><a href="https://rlang.r-lib.org/reference/check_dots_empty.html" class="external-link">rlang::check_dots_empty()</a></code> and validate enums with <code><a href="https://rlang.r-lib.org/reference/arg_match.html" class="external-link">rlang::arg_match()</a></code>.</li>
 <li>Keep all automated tests subscription-free (pure unit tests or <code>tests/testthat/fixtures/fake-agent.mjs</code>).</li>
