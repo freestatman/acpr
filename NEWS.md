@@ -7,4 +7,5 @@
 * One-shot execution and structured output: `acp_exec()`, `acp_exec_events()` (with `as.data.frame()` and `print()` S3 methods), and `acp_structured()`.
 * Environment and installation helpers: `acp_install()`, `acp_uninstall()`, `acp_supported_version()`, `acp_version()`, `acp_available()`, `acp_agents()`, and `acp_sitrep()`.
 * Bridge runtime loading resolves `acpx/dist/runtime.js` from the selected `acpx` installation, including recognized Windows npm `.cmd` shims (`?acp_bridge`).
+* Restores public CLI sign-in helpers and browser login in both local Shiny examples for Codex and Antigravity; other providers use their native CLI.
 * Ships two example Shiny apps: `inst/examples/chat` (minimal) and `inst/examples/playground` (full API tour).

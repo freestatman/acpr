@@ -267,6 +267,30 @@ acp_probe_antigravity_auth <- function(agy_bin, env, timeout = 10) {
   list(authenticated = FALSE, detail = "Timed out checking Antigravity authentication status.")
 }
 
+#' Authenticate a local agent CLI
+#'
+#' Check the local CLI login and explicitly initiate a provider-owned browser
+#' sign-in. Codex uses device authorization; Antigravity uses an OAuth
+#' authorization code. Other agents must be signed in through their own CLI.
+#' These functions are for personal, local use only; they do not manage
+#' subscription tokens or make a deployed Shiny app a multi-user service.
+#'
+#' @param agent Agent name, such as `"codex"` or `"antigravity"`.
+#' @param profile Optional separate CLI profile for diagnostics. The default
+#'   `NULL` uses the local CLI's own profile, matching [chat_acp()].
+#' @param timeout Time in seconds to wait for the CLI.
+#' @param auth Authentication session returned by `acp_auth_start()`.
+#' @param code Authorization code or callback URL for a flow requiring it.
+#'   Do not log or persist this value.
+#' @return `acp_auth_status()` returns a list with `authenticated` (logical,
+#'   or `NA` for unsupported checks), `agent`, `profile`, and `detail`.
+#'   `acp_auth_start()` returns a session with `url`, `user_code`, `flow`
+#'   and `needs_code_paste`. Open the URL yourself, then poll or submit a
+#'   code as indicated. Poll and submit return a list with `status`
+#'   (pending, authenticated, failed, or cancelled) and `message`.
+#'   Cancel invisibly returns whether a running login was cancelled.
+#'   Treat sign-in URLs, codes and CLI output as sensitive.
+#' @export
 acp_auth_status <- function(agent, profile = NULL, timeout = 10) {
   norm <- acp_normalize_agent(agent)
   if (!is.character(norm) || length(norm) != 1L || is.na(norm) || !nzchar(norm)) {
@@ -324,6 +348,8 @@ acp_auth_status <- function(agent, profile = NULL, timeout = 10) {
   )
 }
 
+#' @rdname acp_auth_status
+#' @export
 acp_auth_start <- function(agent, profile = NULL, timeout = 10) {
   norm <- acp_normalize_agent(agent)
   if (!norm %in% c("codex", "antigravity")) {
@@ -423,6 +449,8 @@ acp_auth_start <- function(agent, profile = NULL, timeout = 10) {
   )
 }
 
+#' @rdname acp_auth_status
+#' @export
 acp_auth_submit <- function(auth, code, timeout = 15) {
   if (!inherits(auth, "AcpAuthSession")) {
     acpr_abort("{.arg auth} must be an {.cls AcpAuthSession} from {.fn acp_auth_start}.", class = "acpr_error_usage")
@@ -430,6 +458,8 @@ acp_auth_submit <- function(auth, code, timeout = 15) {
   auth$submit(code = code, timeout = timeout)
 }
 
+#' @rdname acp_auth_status
+#' @export
 acp_auth_poll <- function(auth) {
   if (!inherits(auth, "AcpAuthSession")) {
     acpr_abort("{.arg auth} must be an {.cls AcpAuthSession} from {.fn acp_auth_start}.", class = "acpr_error_usage")
@@ -437,6 +467,8 @@ acp_auth_poll <- function(auth) {
   auth$poll()
 }
 
+#' @rdname acp_auth_status
+#' @export
 acp_auth_cancel <- function(auth) {
   if (!inherits(auth, "AcpAuthSession")) {
     return(invisible(FALSE))
