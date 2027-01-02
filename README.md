@@ -17,7 +17,7 @@ It wraps [acpx](https://acpx.sh/), a headless client for the [Agent Client Proto
 pak::pak("freestatman/acpr")
 ```
 
-`acpr` requires [Node.js](https://nodejs.org) 22.13 or newer, plus the CLI of each agent you want to use installed and signed in on your machine (for example `claude`, `codex`, `agy`, `gemini`, `copilot`).
+`acpr` requires [Node.js](https://nodejs.org) 22.13 or newer, plus the CLI of each agent you want to use installed on your machine (for example `claude`, `codex`, `agy`, `gemini`, `copilot`).
 Then install the tested `acpx` version and check your environment:
 
 ```r
@@ -82,6 +82,21 @@ server <- function(input, output, session) {
 
 shinyApp(ui, server)
 ```
+
+For personal local use, both examples show CLI authentication status and
+offer **Sign in via browser** for Codex and Antigravity. Codex displays a
+device code; Antigravity accepts a provider-issued authorization code. After
+successful sign-in the app checks the CLI login and reconnects. For other
+agents, sign in through their native CLI and then connect.
+
+From R, use `acp_auth_status("codex")` and, if needed,
+`acp_auth_start("codex")`. Open the returned session's official portal URL,
+enter the device code there, and check `acp_auth_poll(session)`. For an OAuth
+code flow, use `acp_auth_submit(session, code)`; use
+`acp_auth_cancel(session)` to stop an unfinished login. Keep these sessions,
+URLs and codes private. No subscription tokens are handled by acpr. These
+examples are local, single-user demonstrations, not a shared authentication
+service.
 
 Two example apps ship with the package:
 

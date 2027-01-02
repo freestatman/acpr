@@ -14,6 +14,7 @@ library(shiny)
 library(bslib)
 library(shinychat)
 library(acpr)
+source(system.file("examples/auth-ui.R", package = "acpr"), local = TRUE)
 
 # ---- Static configuration ---------------------------------------------------
 
@@ -152,6 +153,7 @@ sidebar_ui <- sidebar(
       textInput("resume_id", "Resume ACP session ID", placeholder = "Blank for a fresh session")
     )
   ),
+  example_auth_ui("auth"),
   actionButton("connect_btn", "Connect / apply settings", class = "btn-primary btn-sm w-100"),
   hr(class = "my-1"),
   uiOutput("connection_ui")
@@ -319,9 +321,10 @@ server <- function(input, output, session) {
     invisible(TRUE)
   }
 
-  isolate(connect())
+  auth <- example_auth_server("auth", function() input$agent %||% default_agent, connect)
+  isolate(auth$request_connect())
 
-  observeEvent(input$connect_btn, connect())
+  observeEvent(input$connect_btn, auth$request_connect())
 
   output$tool_demo <- renderUI({
     receipt <- conn()$receipt
