@@ -79,7 +79,7 @@
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># install.packages("pak")</span></span>
 <span><span class="fu">pak</span><span class="fu">::</span><span class="fu"><a href="https://pak.r-lib.org/reference/pak.html" class="external-link">pak</a></span><span class="op">(</span><span class="st">"freestatman/acpr"</span><span class="op">)</span></span></code></pre></div>
-<p><code>acpr</code> requires <a href="https://nodejs.org" class="external-link">Node.js</a> 22.13 or newer, plus the CLI of each agent you want to use installed and signed in on your machine (for example <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>gemini</code>, <code>copilot</code>). Then install the tested <code>acpx</code> version and check your environment:</p>
+<p><code>acpr</code> requires <a href="https://nodejs.org" class="external-link">Node.js</a> 22.13 or newer, plus the CLI of each agent you want to use installed on your machine (for example <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>gemini</code>, <code>copilot</code>). Then install the tested <code>acpx</code> version and check your environment:</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">acpr</span><span class="fu">::</span><span class="fu"><a href="reference/acp_install.html">acp_install</a></span><span class="op">(</span><span class="op">)</span>   <span class="co"># installs the tested version of acpx for acpr</span></span>
 <span><span class="fu">acpr</span><span class="fu">::</span><span class="fu"><a href="reference/acp_sitrep.html">acp_sitrep</a></span><span class="op">(</span><span class="op">)</span>    <span class="co"># checks Node.js, acpx, and installed agent CLIs</span></span></code></pre></div>
@@ -133,6 +133,8 @@
 <span><span class="op">}</span></span>
 <span></span>
 <span><span class="fu"><a href="https://rdrr.io/pkg/shiny/man/shinyApp.html" class="external-link">shinyApp</a></span><span class="op">(</span><span class="va">ui</span>, <span class="va">server</span><span class="op">)</span></span></code></pre></div>
+<p>For personal local use, both examples show CLI authentication status and offer <strong>Sign in via browser</strong> for Codex and Antigravity. Codex displays a device code; Antigravity accepts a provider-issued authorization code. After successful sign-in the app checks the CLI login and reconnects. For other agents, sign in through their native CLI and then connect.</p>
+<p>From R, use <code>acp_auth_status("codex")</code> and, if needed, <code>acp_auth_start("codex")</code>. Open the returned session’s official portal URL, enter the device code there, and check <code>acp_auth_poll(session)</code>. For an OAuth code flow, use <code>acp_auth_submit(session, code)</code>; use <code>acp_auth_cancel(session)</code> to stop an unfinished login. Keep these sessions, URLs and codes private. No subscription tokens are handled by acpr. These examples are local, single-user demonstrations, not a shared authentication service.</p>
 <p>Two example apps ship with the package:</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># Minimal single-agent chat (set ACPR_AGENT to choose the agent)</span></span>
